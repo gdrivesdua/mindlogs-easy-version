@@ -39,6 +39,10 @@ import {
   isValidLogoWordmarkMode,
 } from './logoThemes';
 import { isValidBackgroundMode, isValidLogoStyle, isValidPaletteId } from './palettes';
+import {
+  DEFAULT_READING_FONT_PRESET,
+  isValidReadingFontPreset,
+} from './readingTypography';
 
 declare global {
   interface Window {
@@ -152,6 +156,8 @@ const DEFAULT_CONFIG: DevLogConfig = {
     logoSloganLayout: 'stacked-below',
     logoSloganFont: 'auto',
     logoWordmarkMode: 'solid',
+    readingFontPreset: DEFAULT_READING_FONT_PRESET,
+    faviconUrl: '',
     showHeroKicker: true,
     heroKicker: '',
     heroStyle: 'default',
@@ -328,6 +334,11 @@ export function getRuntimeConfig(): DevLogConfig {
     remoteCacheCfg.site?.logoWordmarkMode ??
     globalCfg.site?.logoWordmarkMode ??
     DEFAULT_CONFIG.site.logoWordmarkMode;
+  const rawReadingFontPreset =
+    overrideCfg.site?.readingFontPreset ??
+    remoteCacheCfg.site?.readingFontPreset ??
+    globalCfg.site?.readingFontPreset ??
+    DEFAULT_CONFIG.site.readingFontPreset;
   const rawHeroStyle =
     overrideCfg.site?.heroStyle ??
     remoteCacheCfg.site?.heroStyle ??
@@ -483,6 +494,28 @@ export function getRuntimeConfig(): DevLogConfig {
       logoWordmarkMode: isValidLogoWordmarkMode(rawLogoWordmarkMode)
         ? rawLogoWordmarkMode
         : DEFAULT_CONFIG.site.logoWordmarkMode,
+      readingFontPreset: isValidReadingFontPreset(rawReadingFontPreset)
+        ? rawReadingFontPreset
+        : DEFAULT_CONFIG.site.readingFontPreset,
+      faviconUrl: (() => {
+        const rawFav = String(
+          overrideCfg.site?.faviconUrl ??
+            remoteCacheCfg.site?.faviconUrl ??
+            globalCfg.site?.faviconUrl ??
+            DEFAULT_CONFIG.site.faviconUrl ??
+            ''
+        ).trim();
+        if (
+          rawFav &&
+          (/^(https?:\/\/|\/)/i.test(rawFav) ||
+            /^data:image\/(?:x-icon|vnd\.microsoft\.icon|png|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(
+              rawFav
+            ))
+        ) {
+          return rawFav.slice(0, 190000);
+        }
+        return '';
+      })(),
       showHeroKicker: rawShowHeroKicker !== false,
       heroKicker: String(
         overrideCfg.site?.heroKicker ??
@@ -776,6 +809,10 @@ export function exportConfigJsContent(cfg: DevLogConfig): string {
       logoSloganLayout: cfg.site.logoSloganLayout,
       logoSloganFont: cfg.site.logoSloganFont,
       logoWordmarkMode: cfg.site.logoWordmarkMode,
+      readingFontPreset: isValidReadingFontPreset(cfg.site.readingFontPreset)
+        ? cfg.site.readingFontPreset
+        : DEFAULT_READING_FONT_PRESET,
+      ...(cfg.site.faviconUrl?.trim() ? { faviconUrl: cfg.site.faviconUrl.trim() } : {}),
       showHeroKicker: cfg.site.showHeroKicker,
       heroKicker: cfg.site.heroKicker,
       heroStyle: cfg.site.heroStyle,

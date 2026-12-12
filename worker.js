@@ -853,6 +853,30 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
   if ('logoSloganLayout' in srcSite) site.logoSloganLayout = str(srcSite.logoSloganLayout, 40);
   if ('logoSloganFont' in srcSite) site.logoSloganFont = str(srcSite.logoSloganFont, 40);
   if ('logoWordmarkMode' in srcSite) site.logoWordmarkMode = str(srcSite.logoWordmarkMode, 40);
+  if ('readingFontPreset' in srcSite) {
+    const rawPreset = str(srcSite.readingFontPreset, 24).trim();
+    site.readingFontPreset =
+      rawPreset === 'pelajar' ||
+      rawPreset === 'mahasiswa' ||
+      rawPreset === 'dewasa' ||
+      rawPreset === 'manula'
+        ? rawPreset
+        : 'mahasiswa';
+  }
+  if ('faviconUrl' in srcSite) {
+    const rawFav = str(srcSite.faviconUrl, 190000).trim();
+    if (
+      rawFav &&
+      (/^(https?:\/\/|\/)/i.test(rawFav) ||
+        /^data:image\/(?:x-icon|vnd\.microsoft\.icon|png|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/i.test(
+          rawFav
+        ))
+    ) {
+      site.faviconUrl = rawFav;
+    } else {
+      site.faviconUrl = '';
+    }
+  }
   if ('showHeroKicker' in srcSite) site.showHeroKicker = Boolean(srcSite.showHeroKicker);
   if ('heroKicker' in srcSite) site.heroKicker = str(srcSite.heroKicker, 240);
   if ('heroStyle' in srcSite) site.heroStyle = str(srcSite.heroStyle, 64);
@@ -1492,6 +1516,7 @@ function extensionForImageMimeType(mimeType) {
   if (clean === 'image/gif') return 'gif';
   if (clean === 'image/svg+xml') return 'svg';
   if (clean === 'image/avif') return 'avif';
+  if (clean === 'image/x-icon' || clean === 'image/vnd.microsoft.icon') return 'ico';
   return 'webp';
 }
 
@@ -2821,7 +2846,7 @@ export default {
       if (!/^[a-zA-Z0-9._-]+$/.test(rawId)) {
         return new Response('Invalid image id', { status: 400 });
       }
-      const id = rawId.replace(/\.(?:webp|jpe?g|png|gif|avif|svg)$/i, '');
+      const id = rawId.replace(/\.(?:webp|jpe?g|png|gif|avif|svg|ico)$/i, '');
       const row = await env.DB.prepare(
         'SELECT mime_type, base64_data FROM images WHERE id = ?1 LIMIT 1'
       )
@@ -2869,7 +2894,7 @@ export default {
       if (!/^[a-zA-Z0-9._-]+$/.test(rawId)) {
         return jsonResponse({ error: 'Invalid image id' }, 400, request, env);
       }
-      const id = rawId.replace(/\.(?:webp|jpe?g|png|gif|avif|svg)$/i, '');
+      const id = rawId.replace(/\.(?:webp|jpe?g|png|gif|avif|svg|ico)$/i, '');
       const excludeSlug = String(url.searchParams.get('excludeSlug') || '').trim().toLowerCase();
       const deleted = await cleanupUnusedD1Image(env, `/api/images/${id}`, excludeSlug);
       return jsonResponse({ ok: true, deleted }, 200, request, env);

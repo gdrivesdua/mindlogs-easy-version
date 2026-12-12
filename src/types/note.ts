@@ -50,6 +50,8 @@ export type LogoSloganFontId =
 
 export type LogoWordmarkMode = 'solid' | 'dual-tone' | 'editorial-mix';
 
+export type ReadingFontPresetId = 'pelajar' | 'mahasiswa' | 'dewasa' | 'manula';
+
 export type BannerRotatorOrder = 'sequential' | 'random';
 export type BannerRotatorDismissMode = 'auto-disappear' | 'click-only';
 export type BannerRotatorButtonAction = 'dismiss' | 'next-slot' | 'open-url';
@@ -330,6 +332,8 @@ export interface DevLogConfig {
     logoSloganLayout: LogoSloganLayoutId;
     logoSloganFont: LogoSloganFontId;
     logoWordmarkMode: LogoWordmarkMode;
+    readingFontPreset?: ReadingFontPresetId;
+    faviconUrl?: string;
     showHeroKicker: boolean;
     heroKicker: string;
     heroStyle: HeroStyleId;

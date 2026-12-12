@@ -38,7 +38,9 @@ export default defineConfig(() => {
             if (reqPath.endsWith('/config.js') && req.method === 'GET') {
               res.setHeader('Cache-Control', 'no-store');
             }
-            if (!reqPath.endsWith('/__dev/write-config-js')) {
+            const isWriteConfig = reqPath.endsWith('/__dev/write-config-js');
+            const isWriteFavicon = reqPath.endsWith('/__dev/write-favicon-ico');
+            if (!isWriteConfig && !isWriteFavicon) {
               next();
               return;
             }
@@ -49,7 +51,7 @@ export default defineConfig(() => {
               return;
             }
 
-            const MAX_BYTES = 256 * 1024;
+            const MAX_BYTES = 512 * 1024;
             let totalBytes = 0;
             const chunks: Buffer[] = [];
             let aborted = false;
@@ -72,6 +74,44 @@ export default defineConfig(() => {
               if (aborted) return;
               try {
                 const rawBody = Buffer.concat(chunks).toString('utf-8');
+                if (isWriteFavicon) {
+                  const body = JSON.parse(rawBody) as {base64?: unknown};
+                  if (typeof body?.base64 !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(body.base64)) {
+                    res.statusCode = 400;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify({error: 'Payload base64 .ico tidak valid'}));
+                    return;
+                  }
+                  const buf = Buffer.from(body.base64, 'base64');
+                  if (
+                    buf.length < 22 ||
+                    buf.length > 160 * 1024 ||
+                    buf[0] !== 0x00 ||
+                    buf[1] !== 0x00 ||
+                    (buf[2] !== 0x01 && buf[2] !== 0x02) ||
+                    buf[3] !== 0x00
+                  ) {
+                    res.statusCode = 400;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify({error: 'Header file .ico tidak valid'}));
+                    return;
+                  }
+                  const targetIco = path.resolve(__dirname, 'public/favicon.ico');
+                  if (fs.existsSync(targetIco) && fs.readFileSync(targetIco).equals(buf)) {
+                    res.statusCode = 200;
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify({ok: true, path: 'public/favicon.ico', unchanged: true}));
+                    return;
+                  }
+                  const tempIco = path.resolve(__dirname, 'public/.favicon.ico.tmp');
+                  fs.writeFileSync(tempIco, buf);
+                  fs.renameSync(tempIco, targetIco);
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify({ok: true, path: 'public/favicon.ico'}));
+                  return;
+                }
+
                 const body = JSON.parse(rawBody) as {content?: unknown};
                 if (typeof body?.content !== 'string') {
                   res.statusCode = 400;

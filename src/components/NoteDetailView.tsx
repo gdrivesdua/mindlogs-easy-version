@@ -21,6 +21,7 @@ import {
   type MidArticleChunk,
 } from '../lib/markdown';
 import { pickRelatedNotes } from '../lib/relatedNotes';
+import { getArticleTypographyVars } from '../lib/readingTypography';
 import {
   buildNoteHref,
   buildNotePublicUrl,
@@ -507,6 +508,10 @@ export function NoteDetailView({
   const hasToc = tocItems.length > 0;
   const isSidebarTocLayout =
     hasToc && (rawTocLayout === 'sidebar-right' || rawTocLayout === 'sidebar-left');
+  const articleTypographyVars = useMemo(
+    () => getArticleTypographyVars(config.site.readingFontPreset),
+    [config.site.readingFontPreset]
+  );
 
   return (
     <main
@@ -554,7 +559,7 @@ export function NoteDetailView({
       </div>
 
       {/* Article Header */}
-      <article ref={articleRef} onClick={handleArticleClick}>
+      <article ref={articleRef} onClick={handleArticleClick} style={articleTypographyVars}>
         <header className="mb-8">
           {heroAdResolution.shouldReplaceHeroCover ? (
             <HeroArticleAdBox config={config} note={note} />
@@ -683,6 +688,7 @@ export function NoteDetailView({
                 isDark={resolvedDark}
                 language={config.site.language}
                 layoutVariant="sidebar"
+                readingFontPreset={config.site.readingFontPreset}
                 onScrollTop={handleScrollToArticleTop}
                 onScrollBottom={handleScrollToArticleBottom}
               />
@@ -794,6 +800,7 @@ export function NoteDetailView({
                 isDark={resolvedDark}
                 language={config.site.language}
                 layoutVariant="horizontal"
+                readingFontPreset={config.site.readingFontPreset}
               />
             )}
 

@@ -1051,6 +1051,12 @@ function applySeoToHtml(templateHtml, meta, jsonLdObj, customSnippets = null) {
     /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
     `<link rel="canonical" href="${escapeHtmlAttr(meta.canonicalUrl || '')}" />`
   );
+  if (meta.faviconUrl) {
+    out = out.replace(
+      /<link\s+id="mindlog-favicon"[^>]*>/i,
+      `<link id="mindlog-favicon" rel="icon" type="image/x-icon" href="${escapeHtmlAttr(meta.faviconUrl)}" />`
+    );
+  }
 
   if (jsonLdObj) {
     const safeJson = JSON.stringify(jsonLdObj, null, 2).replace(/</g, '\\u003c');
@@ -1300,12 +1306,16 @@ Sitemap: ${baseUrl}/sitemap.xml
       updatedTime: latestUpdatedIso,
       locale,
       shortLang,
+      faviconUrl: String(site.faviconUrl || '').trim(),
       initialNotes: localNotes.slice(0, 40).map(toPreloadCardNote),
     };
-  } else if (!Array.isArray(homeMeta.initialNotes) && localNotes.length > 0) {
+  } else {
     homeMeta = {
       ...homeMeta,
-      initialNotes: localNotes.slice(0, 40).map(toPreloadCardNote),
+      faviconUrl: homeMeta.faviconUrl || String(site.faviconUrl || '').trim(),
+      ...(!Array.isArray(homeMeta.initialNotes) && localNotes.length > 0
+        ? { initialNotes: localNotes.slice(0, 40).map(toPreloadCardNote) }
+        : {}),
     };
   }
 

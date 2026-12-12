@@ -6,9 +6,11 @@ import {
 } from '../lib/heroThemes';
 import { isEnglishLang } from '../lib/i18n';
 import type { ArticleTocItem } from '../lib/markdown';
+import { resolveReadingFontPreset } from '../lib/readingTypography';
 import type {
   HeroFontId,
   HeroStyleId,
+  ReadingFontPresetId,
   SiteLanguage,
   ThemePaletteId,
 } from '../types/note';
@@ -24,6 +26,7 @@ interface ArticleTocCardProps {
   isDark: boolean;
   language: SiteLanguage;
   layoutVariant?: ArticleTocRenderVariant;
+  readingFontPreset?: ReadingFontPresetId;
   onScrollTop?: () => void;
   onScrollBottom?: () => void;
 }
@@ -816,6 +819,7 @@ export function ArticleTocCard({
   isDark,
   language,
   layoutVariant = 'horizontal',
+  readingFontPreset,
   onScrollTop,
   onScrollBottom,
 }: ArticleTocCardProps) {
@@ -823,6 +827,10 @@ export function ArticleTocCard({
   const [activeId, setActiveId] = useState<string | null>(items[0]?.id ?? null);
   const listRef = useRef<HTMLOListElement | null>(null);
   const en = isEnglishLang(language);
+  const typographyPreset = useMemo(
+    () => resolveReadingFontPreset(readingFontPreset),
+    [readingFontPreset]
+  );
 
   const skin = useMemo(
     () =>
@@ -1001,8 +1009,11 @@ export function ArticleTocCard({
           )}
           <h2
             id="mindlog-toc-heading"
-            className="m-0 text-[11px] font-bold uppercase tracking-[0.16em] truncate"
-            style={{ fontFamily: skin.headerFont }}
+            className="m-0 font-bold uppercase tracking-[0.16em] truncate"
+            style={{
+              fontFamily: skin.headerFont,
+              fontSize: `var(--ml-toc-header-size, ${typographyPreset.tocHeaderRem})`,
+            }}
           >
             {titleLabel}
           </h2>
@@ -1079,10 +1090,11 @@ export function ArticleTocCard({
                 }}
               >
                 <span
-                  className="text-[11px] font-bold shrink-0 tabular-nums"
+                  className="font-bold shrink-0 tabular-nums"
                   style={{
                     fontFamily: skin.headerFont,
                     color: skin.numberColor,
+                    fontSize: `var(--ml-toc-index-size, ${typographyPreset.tocIndexRem})`,
                   }}
                 >
                   {skin.formatNumber(idx)}
@@ -1091,14 +1103,18 @@ export function ArticleTocCard({
                 <span
                   className={`min-w-0 flex-1 block leading-snug group-hover:underline underline-offset-2 ${
                     item.isQuote
-                      ? 'text-[12.5px] italic font-medium'
+                      ? 'italic font-medium'
                       : item.level === 0
-                      ? 'text-[13px] font-bold'
-                      : 'text-[12.5px] font-semibold opacity-90'
+                      ? 'font-bold'
+                      : 'font-semibold opacity-90'
                   }`}
                   style={{
                     fontFamily: skin.itemFont,
                     color: skin.titleColor,
+                    fontSize:
+                      !item.isQuote && item.level === 0
+                        ? `var(--ml-toc-item-size, ${typographyPreset.tocItemRem})`
+                        : `var(--ml-toc-sub-size, ${typographyPreset.tocSubRem})`,
                   }}
                 >
                   {item.isQuote ? `“${item.text}”` : item.text}
@@ -1111,10 +1127,11 @@ export function ArticleTocCard({
 
       {isSidebar && (
         <div
-          className="hidden lg:flex shrink-0 items-center justify-between gap-2 px-3 py-2 border-t text-[11px] font-semibold"
+          className="hidden lg:flex shrink-0 items-center justify-between gap-2 px-3 py-2 border-t font-semibold"
           style={{
             borderTopColor: skin.dividerColor,
             backgroundColor: skin.cardBg,
+            fontSize: `var(--ml-toc-header-size, ${typographyPreset.tocHeaderRem})`,
           }}
         >
           <button

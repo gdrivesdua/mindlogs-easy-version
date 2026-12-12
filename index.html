@@ -36,6 +36,7 @@
     <meta name="twitter:image" content="" />
     <meta name="twitter:image:alt" content="Mind Log" />
     <link rel="canonical" href="" />
+    <link id="mindlog-favicon" rel="icon" type="image/x-icon" href="/favicon.ico" />
     <script id="devlog-jsonld" type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -133,6 +134,16 @@
           var redirectPath = params.get('p');
           if (redirectPath) {
             window.history.replaceState(null, '', redirectPath);
+          }
+
+          var initialFavicon =
+            (override.site && override.site.faviconUrl) ||
+            (remoteCfg.site && remoteCfg.site.faviconUrl) ||
+            (cfg.site && cfg.site.faviconUrl) ||
+            '';
+          if (initialFavicon) {
+            var favEl = document.getElementById('mindlog-favicon');
+            if (favEl) favEl.setAttribute('href', initialFavicon);
           }
         } catch (e) {}
       })();

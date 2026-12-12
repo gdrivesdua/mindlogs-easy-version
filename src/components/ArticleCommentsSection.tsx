@@ -589,8 +589,8 @@ export function ArticleCommentsSection({
                 <ShieldCheck className="w-4 h-4 shrink-0 ml-accent-text" />
                 <span>
                   {en
-                    ? 'Plain text only. Links, scripts, and empty one-liners are automatically rejected.'
-                    : 'Teks biasa saja. Tautan, HTML, dan komentar basa-basi kosong otomatis ditolak.'}
+                    ? 'Required'
+                    : 'Wajib diisi'}
                 </span>
               </div>
             </div>
@@ -621,8 +621,8 @@ export function ArticleCommentsSection({
               onChange={(e) => setContent(e.target.value)}
               placeholder={
                 en
-                  ? `Share a specific question, experience, or insight (min. ${effectiveSettings.minChars} chars & ${effectiveSettings.minWords} words)...`
-                  : `Tuliskan pertanyaan spesifik, pengalaman praktik, atau catatan teknis (min. ${effectiveSettings.minChars} karakter & ${effectiveSettings.minWords} kata)...`
+                  ? 'Share a specific question, experience, or insight (with normal sentences)...'
+                  : 'Tuliskan pertanyaan spesifik, pengalaman praktik, atau catatan teknis (dengan kalimat yang normal)...'
               }
               className="w-full px-3.5 py-2.5 text-sm leading-relaxed rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
             />

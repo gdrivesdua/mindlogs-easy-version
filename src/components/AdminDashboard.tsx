@@ -46,6 +46,11 @@ import {
   syncWorkspaceConfigJs,
 } from '../lib/config';
 import { hashAdminPassphrase } from '../lib/crypto';
+import {
+  convertUploadedFileToFaviconIco,
+  generateDefaultFaviconIco,
+  type GeneratedFaviconResult,
+} from '../lib/faviconGenerator';
 import { isEnglishLang, resolveLocalizedBoilerplate } from '../lib/i18n';
 import { buildParentMenuPaletteColors } from '../lib/heroThemes';
 import {
@@ -278,6 +283,10 @@ export function AdminDashboard({
   const [refreshingFrontpageCover, setRefreshingFrontpageCover] = useState(false);
   const initialFrontpageBootstrapDoneRef = useRef(false);
   const [workerAlertVisible, setWorkerAlertVisible] = useState(false);
+  const [autoFaviconPreview, setAutoFaviconPreview] = useState<GeneratedFaviconResult | null>(null);
+  const [faviconUploadBusy, setFaviconUploadBusy] = useState(false);
+  const [faviconUploadError, setFaviconUploadError] = useState<string | null>(null);
+  const faviconFileInputRef = useRef<HTMLInputElement | null>(null);
   const [workerAlertReason, setWorkerAlertReason] = useState<
     WorkerSyncReason | 'no-url' | 'verified' | null
   >(null);
@@ -620,8 +629,8 @@ export function AdminDashboard({
     {
       id: 'brand-pagination',
       label: en
-        ? '4. Brand Text, Logo, Header, Footer & Pagination'
-        : '4. Teks Brand, Logo, Header, Footer & Paginasi',
+        ? '4. Brand Text, Favicon .ico, Header, Footer & Pagination'
+        : '4. Teks Brand, Favicon .ico, Header, Footer & Paginasi',
       icon: Sparkles,
       activeClass:
         'border-teal-400 dark:border-teal-500 bg-teal-100/95 dark:bg-teal-950/75 text-teal-950 dark:text-teal-50 ring-2 ring-teal-400/40 shadow-sm font-bold',
@@ -758,6 +767,30 @@ export function AdminDashboard({
       ),
     [cfgDraft.site, notes]
   );
+
+  useEffect(() => {
+    if (tab !== 'settings') return;
+    let cancelled = false;
+    void generateDefaultFaviconIco(cfgDraft.site)
+      .then((res) => {
+        if (!cancelled) setAutoFaviconPreview(res);
+      })
+      .catch(() => {
+        // ignore canvas errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    tab,
+    cfgDraft.site.logoText,
+    cfgDraft.site.title,
+    cfgDraft.site.logoStyle,
+    cfgDraft.site.logoFont,
+    cfgDraft.site.palette,
+    cfgDraft.site.paletteMode,
+    cfgDraft.site.heroAccentOverride,
+  ]);
 
   const frontpageOgPreviewUrl = useMemo(() => {
     const raw =
@@ -4400,13 +4433,226 @@ export function AdminDashboard({
                         </div>
                       </section>
 
-                      {/* Card 4B: Pengaturan Paginasi Daftar Catatan — Teal Surface */}
+                      {/* Card 4B: Favicon / Ikon Browser (.ico) — Sky/Slate Surface */}
+                      <section className="rounded-xl border border-cyan-200/90 dark:border-cyan-800/60 bg-cyan-50/70 dark:bg-cyan-950/20 p-5 sm:p-6 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-cyan-200/70 dark:border-cyan-800/40">
+                          <div>
+                            <h4 className="text-sm font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                              <span>
+                                {en
+                                  ? '4B. Browser Favicon (.ico)'
+                                  : '4B. Favicon / Ikon Tab Browser (.ico)'}
+                              </span>
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  cfgDraft.site.faviconUrl?.trim()
+                                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'
+                                    : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200'
+                                }`}
+                              >
+                                {cfgDraft.site.faviconUrl?.trim()
+                                  ? en
+                                    ? 'Custom .ico'
+                                    : '.ico Kustom'
+                                  : en
+                                  ? `Auto (${autoFaviconPreview?.monogram || 'ML'})`
+                                  : `Otomatis (${autoFaviconPreview?.monogram || 'ML'})`}
+                              </span>
+                            </h4>
+                            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                              {en
+                                ? 'Auto-generated as a multi-size .ico (16×16 & 32×32) from your active Logo Style & Brand Text initials, or upload your own .ico file.'
+                                : 'Dibuat otomatis sebagai file .ico (16×16 & 32×32) dari Gaya Logo & inisial Teks Brand aktif, atau unggah file .ico milik Anda sendiri.'}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              ref={faviconFileInputRef}
+                              type="file"
+                              accept=".ico,image/x-icon,image/vnd.microsoft.icon,image/png,image/svg+xml,image/webp,image/jpeg"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                if (!file) return;
+                                setFaviconUploadBusy(true);
+                                setFaviconUploadError(null);
+                                try {
+                                  const converted = await convertUploadedFileToFaviconIco(file, en);
+                                  handleLiveSiteAppearance(
+                                    { faviconUrl: converted.dataUrl },
+                                    { immediateRemote: true }
+                                  );
+                                  setStatusMessage(
+                                    en
+                                      ? `Custom .ico favicon applied (${(converted.sizeBytes / 1024).toFixed(1)} KB).`
+                                      : `Favicon .ico kustom berhasil dipasang (${(converted.sizeBytes / 1024).toFixed(1)} KB).`
+                                  );
+                                } catch (err) {
+                                  setFaviconUploadError(
+                                    err instanceof Error
+                                      ? err.message
+                                      : en
+                                      ? 'Failed to process favicon file.'
+                                      : 'Gagal memproses file favicon.'
+                                  );
+                                } finally {
+                                  setFaviconUploadBusy(false);
+                                }
+                              }}
+                            />
+                            <button
+                              type="button"
+                              disabled={faviconUploadBusy}
+                              onClick={() => faviconFileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 disabled:opacity-50"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>
+                                {faviconUploadBusy
+                                  ? en
+                                    ? 'Processing...'
+                                    : 'Memproses...'
+                                  : en
+                                  ? 'Upload .ico'
+                                  : 'Upload .ico Sendiri'}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const activeHref =
+                                  cfgDraft.site.faviconUrl?.trim() ||
+                                  autoFaviconPreview?.dataUrl ||
+                                  '';
+                                if (!activeHref) return;
+                                const a = document.createElement('a');
+                                a.href = activeHref;
+                                a.download = 'favicon.ico';
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                              }}
+                              disabled={!cfgDraft.site.faviconUrl?.trim() && !autoFaviconPreview?.dataUrl}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>{en ? 'Download .ico' : 'Unduh .ico'}</span>
+                            </button>
+
+                            {cfgDraft.site.faviconUrl?.trim() && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFaviconUploadError(null);
+                                  handleLiveSiteAppearance(
+                                    { faviconUrl: '' },
+                                    { immediateRemote: true }
+                                  );
+                                  setStatusMessage(
+                                    en
+                                      ? 'Favicon reverted to auto-generated logo style.'
+                                      : 'Favicon dikembalikan ke mode otomatis sesuai gaya logo & inisial.'
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-rose-200 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50"
+                              >
+                                <RefreshCw className="w-3.5 h-3.5" />
+                                <span>{en ? 'Reset to Auto' : 'Reset ke Auto Logo'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {faviconUploadError && (
+                          <div className="rounded-lg border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                            {faviconUploadError}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+                          {/* Pratinjau Ikon 32x32 & 16x16 pada Latar Terang & Gelap */}
+                          <div className="flex flex-wrap items-center gap-3">
+                            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-900 shadow-xs">
+                              {cfgDraft.site.faviconUrl?.trim() || autoFaviconPreview?.dataUrl ? (
+                                <img
+                                  src={
+                                    cfgDraft.site.faviconUrl?.trim() ||
+                                    autoFaviconPreview?.dataUrl
+                                  }
+                                  alt="Favicon Light Preview"
+                                  className="w-8 h-8 object-contain"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded bg-slate-200 animate-pulse" />
+                              )}
+                              <div className="text-[11px] leading-tight">
+                                <div className="font-semibold">Light Tab</div>
+                                <div className="text-slate-500">32×32 .ico</div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border border-slate-700 bg-slate-950 text-slate-100 shadow-xs">
+                              {cfgDraft.site.faviconUrl?.trim() || autoFaviconPreview?.dataUrl ? (
+                                <img
+                                  src={
+                                    cfgDraft.site.faviconUrl?.trim() ||
+                                    autoFaviconPreview?.dataUrl
+                                  }
+                                  alt="Favicon Dark Preview"
+                                  className="w-8 h-8 object-contain"
+                                />
+                              ) : (
+                                <div className="w-8 h-8 rounded bg-slate-800 animate-pulse" />
+                              )}
+                              <div className="text-[11px] leading-tight">
+                                <div className="font-semibold">Dark Tab</div>
+                                <div className="text-slate-400">32×32 .ico</div>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Mockup Tab Browser */}
+                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-900/90 p-2.5">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5 px-1">
+                              {en ? 'Browser Tab Preview' : 'Pratinjau Tab Browser'}
+                            </div>
+                            <div className="inline-flex items-center gap-2 max-w-full px-3 py-1.5 rounded-t-lg border border-b-0 border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 shadow-xs">
+                              {cfgDraft.site.faviconUrl?.trim() || autoFaviconPreview?.dataUrl ? (
+                                <img
+                                  src={
+                                    cfgDraft.site.faviconUrl?.trim() ||
+                                    autoFaviconPreview?.dataUrl
+                                  }
+                                  alt="Tab Icon"
+                                  className="w-4 h-4 shrink-0 object-contain"
+                                />
+                              ) : (
+                                <span className="w-4 h-4 rounded-sm bg-slate-200 dark:bg-slate-800 shrink-0" />
+                              )}
+                              <span className="text-xs font-medium text-slate-800 dark:text-slate-100 truncate max-w-[200px]">
+                                {cfgDraft.site.title || cfgDraft.site.logoText || 'Mind Log'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          {en
+                            ? 'Tip: Accepts native .ico files (up to 128 KB) or PNG/SVG/WebP images (automatically converted to a 16×16 + 32×32 .ico file). In auto mode, the icon updates automatically whenever you change Brand Text, Logo Style, or Palette.'
+                            : 'Tips: Mendukung file .ico langsung (maks. 128 KB) maupun gambar PNG/SVG/WebP (otomatis dikonversi menjadi file .ico 16×16 + 32×32). Pada mode otomatis, ikon mengikuti perubahan Teks Brand, Gaya Logo, dan Palet Warna Anda.'}
+                        </p>
+                      </section>
+
+                      {/* Card 4C: Pengaturan Paginasi Daftar Catatan — Teal Surface */}
                       <section className="rounded-xl border border-teal-200/90 dark:border-teal-800/60 bg-teal-50/80 dark:bg-teal-950/25 p-5 sm:p-6 space-y-4">
                         <div className="pb-3 border-b border-teal-200/70 dark:border-teal-800/40">
                           <h4 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                             {en
-                              ? '4B. Frontpage & Archive Pagination'
-                              : '4B. Pengaturan Paginasi Daftar Catatan'}
+                              ? '4C. Frontpage & Archive Pagination'
+                              : '4C. Pengaturan Paginasi Daftar Catatan'}
                           </h4>
                           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                             {en
@@ -4438,7 +4684,7 @@ export function AdminDashboard({
                         </div>
                       </section>
 
-                      {/* Card 4C: Featured Image Frontpage 1080x1080 & Hook Media Sosial (WhatsApp / OG) */}
+                      {/* Card 4D: Featured Image Frontpage 1080x1080 & Hook Media Sosial (WhatsApp / OG) */}
                       <section className="rounded-xl border border-emerald-200/90 dark:border-emerald-800/60 bg-emerald-50/75 dark:bg-emerald-950/25 p-5 sm:p-6 space-y-4">
                         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-emerald-200/70 dark:border-emerald-800/40">
                           <div className="flex items-center gap-2">
@@ -4446,8 +4692,8 @@ export function AdminDashboard({
                             <div>
                               <h4 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                                 {en
-                                  ? '4C. Featured Image Frontpage 1080×1080 & Social Hook (WhatsApp / OG)'
-                                  : '4C. Featured Image Frontpage 1080×1080 & Hook Media Sosial (WhatsApp / OG)'}
+                                  ? '4D. Featured Image Frontpage 1080×1080 & Social Hook (WhatsApp / OG)'
+                                  : '4D. Featured Image Frontpage 1080×1080 & Hook Media Sosial (WhatsApp / OG)'}
                               </h4>
                               <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                                 {en
@@ -4520,13 +4766,13 @@ export function AdminDashboard({
                         </div>
                       </section>
 
-                      {/* Card 4D: Footer Copyright & WhatsApp Link */}
+                      {/* Card 4E: Footer Copyright & WhatsApp Link */}
                       <section className="rounded-xl border border-indigo-200/90 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/25 p-5 sm:p-6 space-y-4">
                         <div className="pb-3 border-b border-indigo-200/70 dark:border-indigo-800/40">
                           <h4 className="text-sm font-display font-bold text-slate-900 dark:text-white">
                             {en
-                              ? '4D. Footer Copyright & WhatsApp Link'
-                              : '4D. Hak Cipta Footer & Tautan WhatsApp'}
+                              ? '4E. Footer Copyright & WhatsApp Link'
+                              : '4E. Hak Cipta Footer & Tautan WhatsApp'}
                           </h4>
                           <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                             {en

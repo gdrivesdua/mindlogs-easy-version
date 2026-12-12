@@ -1300,19 +1300,19 @@
 .devlog-prose h5 { font-size: 0.95rem; letter-spacing: 0.01em; }
 .devlog-prose h6 { font-size: 0.875rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.88; }
 
-/* +10% Default Font Size Khusus Halaman Artikel */
+/* Ukuran Default Teks Artikel (Mengikuti Paket Kenyamanan Mata Admin + Skala A+ Pembaca) */
 .devlog-article-prose {
-  font-size: 1.1rem;
-  line-height: 1.75;
+  font-size: var(--ml-article-body-size, 1.09375rem);
+  line-height: var(--ml-article-body-lh, 1.75);
 }
-.devlog-article-prose h1 { font-size: 1.925rem; }
-.devlog-article-prose h2 { font-size: 1.5125rem; }
-.devlog-article-prose h3 { font-size: 1.2375rem; }
-.devlog-article-prose h4 { font-size: 1.1rem; }
-.devlog-article-prose h5 { font-size: 1.02rem; }
-.devlog-article-prose h6 { font-size: 0.92rem; }
-.devlog-article-prose pre { font-size: 0.9625rem; }
-.devlog-article-prose table { font-size: 0.9625rem; }
+.devlog-article-prose h1 { font-size: 1.75em; }
+.devlog-article-prose h2 { font-size: 1.375em; }
+.devlog-article-prose h3 { font-size: 1.125em; }
+.devlog-article-prose h4 { font-size: 1em; }
+.devlog-article-prose h5 { font-size: 0.93em; }
+.devlog-article-prose h6 { font-size: 0.84em; }
+.devlog-article-prose pre { font-size: 0.875em; }
+.devlog-article-prose table { font-size: 0.875em; }
 
 .devlog-prose p {
   margin-bottom: 1.125rem;

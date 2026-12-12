@@ -1,4 +1,5 @@
 import type { DevLogConfig, Note } from '../types/note';
+import { syncFaviconInHead } from './faviconGenerator';
 import { computeFrontpageCoverSignature } from './frontpageCoverManager';
 import { getOgLocale, getShortLangCode, isEnglishLang, normalizeSiteLanguage } from './i18n';
 import { extractNoteThumbnail, extractPublicTocItemsFromNote } from './markdown';
@@ -241,6 +242,7 @@ export function applyAutoSeo(
   const en = isEnglishLang(resolvedLang);
 
   document.documentElement.lang = shortLang;
+  void syncFaviconInHead(config.site);
 
   const isAdmin = options.view === 'admin';
   const note = options.note;
