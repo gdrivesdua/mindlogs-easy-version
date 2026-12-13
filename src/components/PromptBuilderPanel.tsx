@@ -3,12 +3,15 @@ import {
   ArrowRight,
   Check,
   CheckSquare,
+  Clock,
   Copy,
   Download,
+  Edit3,
   Feather,
   FileText,
   PenTool,
   RotateCcw,
+  Search,
   ShieldCheck,
   Sparkles,
   Upload,
@@ -70,6 +73,8 @@ interface PromptBuilderDraft {
   stage3ImageSourceRule: string;
   stage3OutputFormat: 'markdown' | 'plain text' | 'html';
   stage3DirectCopyNoWrapper: boolean;
+  stage3SelectedNoteSlug: string;
+  stage3RecentNoteSlugs: string[];
 }
 
 export interface Stage3PolishRequest {
@@ -83,6 +88,7 @@ export interface Stage3PolishRequest {
 interface PromptBuilderPanelProps {
   onBack: () => void;
   onBackToEditor?: () => void;
+  onOpenNoteInEditor?: (note: Note) => void;
   onOpenImport: () => void;
   stage3Preset?: Stage3PolishRequest | null;
   notes?: Note[];
@@ -141,6 +147,8 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   stage3ImageSourceRule: 'boleh hanya url dari luar website',
   stage3OutputFormat: 'markdown',
   stage3DirectCopyNoWrapper: true,
+  stage3SelectedNoteSlug: '',
+  stage3RecentNoteSlugs: [],
 };
 
 const QUICK_LANGUAGES = ['Bahasa Indonesia', 'English', 'Basa Jawa', 'Bahasa Melayu'];
@@ -353,10 +361,29 @@ function loadSavedDraft(): PromptBuilderDraft {
         typeof parsed.stage3DirectCopyNoWrapper === 'boolean'
           ? parsed.stage3DirectCopyNoWrapper
           : DEFAULT_DRAFT.stage3DirectCopyNoWrapper,
+      stage3SelectedNoteSlug:
+        typeof parsed.stage3SelectedNoteSlug === 'string'
+          ? parsed.stage3SelectedNoteSlug.trim()
+          : '',
+      stage3RecentNoteSlugs: Array.isArray(parsed.stage3RecentNoteSlugs)
+        ? Array.from(
+            new Set(
+              parsed.stage3RecentNoteSlugs
+                .filter((s): s is string => typeof s === 'string' && Boolean(s.trim()))
+                .map((s) => s.trim())
+            )
+          ).slice(0, 8)
+        : [],
     };
   } catch {
     return DEFAULT_DRAFT;
   }
+}
+
+function pushStage3RecentSlug(prevList: string[], slug: string): string[] {
+  const clean = slug.trim();
+  if (!clean) return prevList;
+  return [clean, ...prevList.filter((item) => item !== clean)].slice(0, 8);
 }
 
 async function copyTextWithFallback(text: string): Promise<boolean> {
@@ -387,6 +414,7 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   onBack,
   onBackToEditor,
+  onOpenNoteInEditor,
   onOpenImport,
   stage3Preset = null,
   notes = [],
@@ -399,8 +427,10 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   const [copiedStage, setCopiedStage] = useState<1 | 2 | 3 | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
   const [selectedNoteSlug, setSelectedNoteSlug] = useState<string>(
-    () => stage3Preset?.slug || ''
+    () => stage3Preset?.slug || loadSavedDraft().stage3SelectedNoteSlug || ''
   );
+  const [stage3NoteQuery, setStage3NoteQuery] = useState('');
+  const [stage3StatusFilter, setStage3StatusFilter] = useState<'all' | 'draft' | 'published'>('all');
 
   const stage1Ref = useRef<HTMLElement | null>(null);
   const stage2Ref = useRef<HTMLElement | null>(null);
@@ -417,12 +447,15 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     const textWithTitle = stage3Preset.title.trim()
       ? `${stage3Preset.title.trim()}\n\n${stage3Preset.contentMd || ''}`.trim()
       : stage3Preset.contentMd || '';
+    const presetSlug = (stage3Preset.slug || '').trim();
 
     setDraft((prev) => ({
       ...prev,
       stage3DraftText: textWithTitle,
+      stage3SelectedNoteSlug: presetSlug,
+      stage3RecentNoteSlugs: pushStage3RecentSlug(prev.stage3RecentNoteSlugs, presetSlug),
     }));
-    setSelectedNoteSlug(stage3Preset.slug || '');
+    setSelectedNoteSlug(presetSlug);
     setActiveStep(3);
 
     const timer = window.setTimeout(() => {
@@ -772,6 +805,48 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     });
   }, [notes]);
 
+  const activeStage3NoteSlug = selectedNoteSlug || draft.stage3SelectedNoteSlug || '';
+
+  const selectedStage3Note = useMemo(() => {
+    if (!activeStage3NoteSlug) return null;
+    return notes.find((n) => n.slug === activeStage3NoteSlug) || null;
+  }, [notes, activeStage3NoteSlug]);
+
+  const recentStage3Notes = useMemo(() => {
+    return draft.stage3RecentNoteSlugs
+      .map((slug) => notes.find((n) => n.slug === slug))
+      .filter((n): n is Note => Boolean(n));
+  }, [draft.stage3RecentNoteSlugs, notes]);
+
+  const filteredNotesForStage3 = useMemo(() => {
+    const q = stage3NoteQuery.trim().toLowerCase();
+    return sortedNotesForStage3.filter((n) => {
+      if (stage3StatusFilter !== 'all' && n.status !== stage3StatusFilter) return false;
+      if (!q) return true;
+      return (
+        n.title.toLowerCase().includes(q) ||
+        n.slug.toLowerCase().includes(q) ||
+        (n.tags || []).some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [sortedNotesForStage3, stage3NoteQuery, stage3StatusFilter]);
+
+  const dropdownNotesSlice = useMemo(() => {
+    const maxDropdownOptions = 250;
+    const recentSlugs = new Set(recentStage3Notes.map((n) => n.slug));
+    const list = filteredNotesForStage3
+      .filter((n) => !recentSlugs.has(n.slug))
+      .slice(0, maxDropdownOptions);
+    if (
+      selectedStage3Note &&
+      !recentSlugs.has(selectedStage3Note.slug) &&
+      !list.some((n) => n.slug === selectedStage3Note.slug)
+    ) {
+      list.unshift(selectedStage3Note);
+    }
+    return list;
+  }, [filteredNotesForStage3, recentStage3Notes, selectedStage3Note]);
+
   const stage3DraftWordCount = useMemo(() => {
     const trimmed = draft.stage3DraftText.trim();
     if (!trimmed) return 0;
@@ -783,6 +858,16 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       stage === 1 ? stage1Prompt : stage === 2 ? stage2Prompt : stage3Prompt;
     const ok = await copyTextWithFallback(text);
     if (ok) {
+      if (stage === 3 && activeStage3NoteSlug) {
+        setDraft((prev) => ({
+          ...prev,
+          stage3SelectedNoteSlug: activeStage3NoteSlug,
+          stage3RecentNoteSlugs: pushStage3RecentSlug(
+            prev.stage3RecentNoteSlugs,
+            activeStage3NoteSlug
+          ),
+        }));
+      }
       setCopiedStage(stage);
       setCopyToast(
         en
@@ -860,6 +945,7 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       stage3ImageSourceRule: DEFAULT_DRAFT.stage3ImageSourceRule,
       stage3OutputFormat: DEFAULT_DRAFT.stage3OutputFormat,
       stage3DirectCopyNoWrapper: DEFAULT_DRAFT.stage3DirectCopyNoWrapper,
+      stage3SelectedNoteSlug: '',
     }));
     setSelectedNoteSlug('');
     setCopyToast(null);
@@ -953,14 +1039,26 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   };
 
   const handleLoadNoteToStage3 = (slug: string) => {
-    setSelectedNoteSlug(slug);
-    if (!slug) return;
-    const found = notes.find((n) => n.slug === slug);
+    const cleanSlug = slug.trim();
+    setSelectedNoteSlug(cleanSlug);
+    if (!cleanSlug) {
+      setDraft((prev) => ({
+        ...prev,
+        stage3SelectedNoteSlug: '',
+      }));
+      return;
+    }
+    const found = notes.find((n) => n.slug === cleanSlug);
     if (!found) return;
     const textWithTitle = found.title?.trim()
       ? `${found.title.trim()}\n\n${found.contentMd || ''}`.trim()
       : found.contentMd || '';
-    updateField('stage3DraftText', textWithTitle);
+    setDraft((prev) => ({
+      ...prev,
+      stage3DraftText: textWithTitle,
+      stage3SelectedNoteSlug: cleanSlug,
+      stage3RecentNoteSlugs: pushStage3RecentSlug(prev.stage3RecentNoteSlugs, cleanSlug),
+    }));
   };
 
   const handleSendToStage2 = () => {
@@ -2110,40 +2208,98 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleResetStage3}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>{en ? 'Reset Stage 3' : 'Reset Tahap 3'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedStage3Note && onOpenNoteInEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenNoteInEditor(selectedStage3Note)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity"
+                  title={selectedStage3Note.title}
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>
+                    {en ? 'Open Selected Article in Editor' : 'Edit Artikel Terpilih'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleResetStage3}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{en ? 'Reset Stage 3' : 'Reset Tahap 3'}</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left Column: Draft Picker + Draft Text + Editing Checklist */}
             <div className="lg:col-span-7 space-y-4">
               {sortedNotesForStage3.length > 0 && (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/60 p-3.5 space-y-1.5">
-                  <label
-                    htmlFor="pb-stage3-note-picker"
-                    className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    <span className="inline-flex items-center gap-1.5">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="pb-stage3-note-picker"
+                      className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                    >
                       <Wand2 className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
                       <span>
                         {en
                           ? 'Quick-Load Draft from Notes List (.md Import)'
-                          : 'Ambil Cepat dari Daftar Catatan / Draft (.md hasil import)'}
+                          : 'Pilih Artikel / Draft yang Akan Dipoles'}
                       </span>
+                    </label>
+                    <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                      {filteredNotesForStage3.length.toLocaleString()} /{' '}
+                      {sortedNotesForStage3.length.toLocaleString()}{' '}
+                      {en ? 'notes' : 'artikel'}
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400">
-                      {sortedNotesForStage3.length} {en ? 'notes' : 'catatan'}
-                    </span>
-                  </label>
+                  </div>
+
+                  {/* Cari Cepat + Filter Status untuk ribuan artikel */}
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="search"
+                        value={stage3NoteQuery}
+                        onChange={(e) => setStage3NoteQuery(e.target.value)}
+                        placeholder={
+                          en
+                            ? 'Search title, slug, or #tag...'
+                            : 'Cari kata kunci judul, slug, atau tag...'
+                        }
+                        className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                      />
+                    </div>
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shrink-0">
+                      {(
+                        [
+                          { id: 'all', label: en ? 'All' : 'Semua' },
+                          { id: 'draft', label: 'Draft' },
+                          { id: 'published', label: en ? 'Published' : 'Terbit' },
+                        ] as const
+                      ).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => setStage3StatusFilter(st.id)}
+                          className={`px-2 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                            stage3StatusFilter === st.id
+                              ? 'ml-accent-bg'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <select
                     id="pb-stage3-note-picker"
-                    value={selectedNoteSlug}
+                    value={activeStage3NoteSlug}
                     onChange={(e) => handleLoadNoteToStage3(e.target.value)}
                     className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
                   >
@@ -2152,12 +2308,133 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                         ? '— Select an article/draft to load into Teks —'
                         : '— Pilih draf / artikel untuk dimuat ke kotak Teks —'}
                     </option>
-                    {sortedNotesForStage3.map((n) => (
-                      <option key={n.slug} value={n.slug}>
-                        [{n.status === 'draft' ? 'DRAFT' : en ? 'PUB' : 'TERBIT'}] {n.title}
-                      </option>
-                    ))}
+                    {recentStage3Notes.length > 0 && (
+                      <optgroup
+                        label={
+                          en
+                            ? 'Recently Worked On in Stage 3'
+                            : 'Terakhir Dipilih / Diproses di Tahap 3'
+                        }
+                      >
+                        {recentStage3Notes.map((n) => (
+                          <option key={`recent-${n.slug}`} value={n.slug}>
+                            ★ [{n.status === 'draft' ? 'DRAFT' : en ? 'PUB' : 'TERBIT'}] {n.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    <optgroup
+                      label={
+                        filteredNotesForStage3.length > 250
+                          ? en
+                            ? `Matching Articles (first 250 of ${filteredNotesForStage3.length})`
+                            : `Daftar Artikel (250 teratas dari ${filteredNotesForStage3.length} — gunakan pencarian di atas)`
+                          : en
+                          ? 'Matching Articles'
+                          : 'Daftar Artikel'
+                      }
+                    >
+                      {dropdownNotesSlice.map((n) => (
+                        <option key={n.slug} value={n.slug}>
+                          [{n.status === 'draft' ? 'DRAFT' : en ? 'PUB' : 'TERBIT'}] {n.title}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
+
+                  {/* Active Target Article + Direct Jump to Editor */}
+                  {selectedStage3Note && onOpenNoteInEditor && (
+                    <div className="rounded-lg border border-emerald-300/80 dark:border-emerald-800/70 bg-emerald-50/90 dark:bg-emerald-950/35 px-3 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                          <span>
+                            {en ? 'Active Target Article' : 'Artikel Target yang Sedang Diproses'}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 border border-emerald-200 dark:border-emerald-800 font-mono">
+                            {selectedStage3Note.status === 'draft'
+                              ? 'DRAFT'
+                              : en
+                              ? 'PUBLISHED'
+                              : 'TERBIT'}
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white truncate mt-0.5">
+                          {selectedStage3Note.title}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onOpenNoteInEditor(selectedStage3Note)}
+                        className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ml-cta-btn shrink-0 shadow-2xs"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>
+                          {en ? 'Open & Edit in Editor' : 'Langsung Edit Artikel Ini'}
+                        </span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Riwayat Artikel Terakhir Diproses (anti lupa di antara ribuan artikel) */}
+                  {recentStage3Notes.length > 0 && (
+                    <div className="pt-1 space-y-1.5">
+                      <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        <Clock className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
+                        <span>
+                          {en
+                            ? 'Recent Stage 3 History (1-click reload or jump to editor):'
+                            : 'Riwayat Cepat Terakhir Diproses (tidak perlu ingat judul di ribuan artikel):'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {recentStage3Notes.map((rn) => {
+                          const isCurrent = rn.slug === activeStage3NoteSlug;
+                          return (
+                            <div
+                              key={`chip-${rn.slug}`}
+                              className={`inline-flex items-center rounded-lg border text-[11px] overflow-hidden max-w-full ${
+                                isCurrent
+                                  ? 'border-[var(--ml-accent)] bg-white dark:bg-slate-900 ring-1 ring-[var(--ml-accent)]'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleLoadNoteToStage3(rn.slug)}
+                                title={
+                                  en
+                                    ? `Load "${rn.title}" to Stage 3`
+                                    : `Muat "${rn.title}" ke kotak Teks Tahap 3`
+                                }
+                                className="px-2.5 py-1 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 truncate max-w-[210px]"
+                              >
+                                <span className="text-[10px] font-mono text-slate-400 mr-1">
+                                  {rn.status === 'draft' ? '[D]' : '[T]'}
+                                </span>
+                                {rn.title}
+                              </button>
+                              {onOpenNoteInEditor && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenNoteInEditor(rn)}
+                                  title={
+                                    en
+                                      ? `Edit "${rn.title}" in Editor`
+                                      : `Buka editor untuk "${rn.title}"`
+                                  }
+                                  className="px-2 py-1 border-l border-slate-200 dark:border-slate-700 text-[var(--ml-accent-text)] hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 font-semibold shrink-0"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  <span>{en ? 'Edit' : 'Edit'}</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2672,9 +2949,33 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
 
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {en
-                    ? 'Copy this prompt to polish your draft, then paste the refined Markdown back into your note editor.'
+                    ? 'Copy this prompt to polish your draft, then paste the refined result back into your note editor.'
                     : 'Salin prompt ini ke AI untuk memoles draf, lalu tempel hasil akhirnya kembali ke editor catatan Anda.'}
                 </p>
+
+                {selectedStage3Note && onOpenNoteInEditor && (
+                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                    <p className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                      {en ? 'Target article:' : 'Artikel tujuan:'}{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {selectedStage3Note.title}
+                      </strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onOpenNoteInEditor(selectedStage3Note)}
+                      className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>
+                        {en
+                          ? 'Done with AI? Edit This Article Now'
+                          : 'Sudah dapat hasil AI? Edit Artikel Ini Sekarang'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           </div>

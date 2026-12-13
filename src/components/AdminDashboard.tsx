@@ -2740,6 +2740,12 @@ export function AdminDashboard({
                 }
               : undefined
           }
+          onOpenNoteInEditor={(targetNote) => {
+            setEditingNote(targetNote);
+            setCameFromEditorForPolish(true);
+            setPromptBuilderOpen(false);
+            setTab('editor');
+          }}
           onOpenImport={() => {
             setCameFromEditorForPolish(false);
             setPromptBuilderOpen(false);
