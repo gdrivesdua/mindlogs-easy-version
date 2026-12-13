@@ -421,6 +421,7 @@ export interface CrawlerBreakdown {
   botName: string;
   count: number;
   lastSeen: string;
+  sampleUserAgent?: string;
 }
 
 export interface TopNoteStat {

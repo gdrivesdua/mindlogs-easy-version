@@ -1482,7 +1482,12 @@ export async function onRequest(context) {
         tagParam ? `&tag=${encodeURIComponent(tagParam)}` : ''
       }${queryParam ? `&q=${encodeURIComponent(queryParam)}` : ''}`;
       const seoRes = await fetch(seoUrl, {
-        headers: { Accept: 'application/json' },
+        headers: {
+          Accept: 'application/json',
+          'X-Original-User-Agent': request.headers.get('User-Agent') || '',
+          'X-Original-Referer': request.headers.get('Referer') || '',
+          'X-Original-Country': request.headers.get('CF-IPCountry') || '',
+        },
         signal: AbortSignal.timeout(2500),
       });
       if (seoRes.ok) {

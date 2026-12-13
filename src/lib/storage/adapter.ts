@@ -25,6 +25,7 @@ import { generateRobotsTxt, generateSitemapXml } from '../seo';
 import { normalizeArticleVisibility } from '../articleVisibility';
 import {
   computePeriodViewStatsFromLogs,
+  detectBotFromUserAgent,
   getStatsPeriodBoundaries,
   isTimestampInRange,
   type StatsTimeRange,
@@ -216,30 +217,6 @@ function normalizeNote(note: Note): Note {
     hasLockedBlocks: lockedCount > 0,
     lockedCount,
   };
-}
-
-function detectBotFromUa(ua: string): { isBot: boolean; botName: string | null } {
-  const lower = ua.toLowerCase();
-  const bots: Array<[RegExp, string]> = [
-    [/googlebot|adsbot-google|apis-google/, 'Googlebot'],
-    [/bingbot|msnbot/, 'Bingbot'],
-    [/yandexbot/, 'YandexBot'],
-    [/duckduckbot/, 'DuckDuckBot'],
-    [/baiduspider/, 'Baiduspider'],
-    [/gptbot|chatgpt-user|oai-searchbot/, 'GPTBot'],
-    [/claudebot|anthropic/, 'ClaudeBot'],
-    [/ahrefsbot/, 'AhrefsBot'],
-    [/semrushbot/, 'SemrushBot'],
-    [/facebookexternalhit|twitterbot|whatsapp|telegrambot|slackbot/, 'SocialPreviewBot'],
-    [/bot|crawl|spider|slurp/, 'CrawlerLainnya'],
-  ];
-
-  for (const [pattern, name] of bots) {
-    if (pattern.test(lower)) {
-      return { isBot: true, botName: name };
-    }
-  }
-  return { isBot: false, botName: null };
 }
 
 export class StorageAdapter {
@@ -879,12 +856,13 @@ export class StorageAdapter {
     // Fallback ringan di browser lokal
     try {
       const ua = navigator.userAgent || '';
-      const { isBot, botName } = detectBotFromUa(ua);
+      const { isBot, botName } = detectBotFromUserAgent(ua);
       const raw = localStorage.getItem(LOCAL_STATS_KEY);
       const logs: Array<{
         slug: string;
         viewerType: 'human' | 'bot';
         botName: string | null;
+        userAgent?: string;
         viewedAt: string;
       }> = raw ? JSON.parse(raw) : [];
 
@@ -892,6 +870,7 @@ export class StorageAdapter {
         slug,
         viewerType: isBot ? 'bot' : 'human',
         botName,
+        userAgent: ua.slice(0, 300),
         viewedAt: new Date().toISOString(),
       });
       localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(logs.slice(0, 1000)));
@@ -944,11 +923,15 @@ export class StorageAdapter {
       slug: string;
       viewerType: 'human' | 'bot';
       botName: string | null;
+      userAgent?: string;
       viewedAt: string;
     }> = raw ? JSON.parse(raw) : [];
 
     const titleMap = new Map(notes.map((n) => [n.slug, n.title]));
-    const crawlerMap = new Map<string, { count: number; lastSeen: string }>();
+    const crawlerMap = new Map<
+      string,
+      { count: number; lastSeen: string; sampleUserAgent?: string }
+    >();
     const noteMap = new Map<string, { views: number; botViews: number; humanViews: number }>();
 
     let humanViews = 0;
@@ -969,11 +952,27 @@ export class StorageAdapter {
     for (const log of detailLogs) {
       if (log.viewerType === 'bot') {
         detailBotViews++;
-        const bName = log.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
+        const shouldReclassify =
+          Boolean(log.userAgent) &&
+          (!log.botName ||
+            log.botName === 'CrawlerLainnya' ||
+            log.botName === 'OtherCrawler' ||
+            log.botName === 'SocialPreviewBot');
+        const reclassified = shouldReclassify
+          ? detectBotFromUserAgent(log.userAgent || '').botName
+          : null;
+        const bName = reclassified || log.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
         const prev = crawlerMap.get(bName);
+        const nextLastSeen =
+          prev?.lastSeen && prev.lastSeen > log.viewedAt ? prev.lastSeen : log.viewedAt;
+        const nextSampleUa =
+          prev?.lastSeen && prev.lastSeen > log.viewedAt
+            ? prev.sampleUserAgent || log.userAgent
+            : log.userAgent || prev?.sampleUserAgent;
         crawlerMap.set(bName, {
           count: (prev?.count || 0) + 1,
-          lastSeen: prev?.lastSeen && prev.lastSeen > log.viewedAt ? prev.lastSeen : log.viewedAt,
+          lastSeen: nextLastSeen,
+          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
         });
       } else {
         detailHumanViews++;

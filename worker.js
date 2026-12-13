@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-const WORKER_SCRIPT_VERSION = '2026-12-13.stats-detail-filter-v10';
+const WORKER_SCRIPT_VERSION = '2026-12-13.crawler-detection-v11';
 const TAG_INDEX_MIN_NOTES = 3;
 
 const MAX_IMAGE_BYTES = 550 * 1024; // Batas aman ukuran gambar Base64 di row D1 (~550 KB)
@@ -448,20 +448,108 @@ function isValidSlug(slug) {
   return /^[a-z0-9][a-z0-9-]{0,120}$/.test(slug);
 }
 
+const GENERIC_UA_TOKENS = new Set([
+  'mozilla',
+  'applewebkit',
+  'khtml',
+  'gecko',
+  'chrome',
+  'safari',
+  'firefox',
+  'edge',
+  'edg',
+  'opr',
+  'opera',
+  'compatible',
+  'mobile',
+  'linux',
+  'android',
+  'windows',
+  'macintosh',
+  'http',
+  'https',
+  'www',
+  'bot',
+  'crawler',
+  'spider',
+  'slurp',
+]);
+
+function extractGenericCrawlerToken(userAgent) {
+  const withoutUrls = String(userAgent || '').replace(/https?:\/\/[^\s);]+/gi, ' ');
+  const tokens = withoutUrls.match(/[A-Za-z][A-Za-z0-9._-]{2,48}(?:\/[0-9A-Za-z._-]+)?/g) || [];
+
+  for (const token of tokens) {
+    const base = token.split('/')[0].replace(/^[._-]+|[._-]+$/g, '');
+    const lower = base.toLowerCase();
+    if (!base || base.length < 4 || GENERIC_UA_TOKENS.has(lower)) continue;
+    if (/(?:bot|crawl|spider|slurp|fetcher|scraper|archiver)/i.test(base)) {
+      return base;
+    }
+  }
+  return null;
+}
+
 function detectBot(userAgent) {
-  const ua = (userAgent || '').toLowerCase();
+  const raw = String(userAgent || '');
+  const ua = raw.toLowerCase();
+  if (!ua) return { viewerType: 'human', botName: null };
+
   const bots = [
-    [/googlebot|adsbot-google|apis-google/, 'Googlebot'],
-    [/bingbot|msnbot/, 'Bingbot'],
-    [/yandexbot/, 'YandexBot'],
-    [/duckduckbot/, 'DuckDuckBot'],
+    [/google-inspectiontool/, 'Google-InspectionTool'],
+    [/storebot-google/, 'Storebot-Google'],
+    [/googleother/, 'GoogleOther'],
+    [/google-extended/, 'Google-Extended'],
+    [
+      /googlebot|adsbot-google|apis-google|mediapartners-google|feedfetcher-google|google-read-aloud|googleproducer/,
+      'Googlebot',
+    ],
+    [/bingbot|msnbot|adidxbot|bingpreview/, 'Bingbot'],
+    [/oai-searchbot/, 'OAI-SearchBot'],
+    [/chatgpt-user/, 'ChatGPT-User'],
+    [/gptbot/, 'GPTBot'],
+    [/claudebot|claude-web|claude-user|anthropic-ai/, 'ClaudeBot'],
+    [/perplexitybot|perplexity-user/, 'PerplexityBot'],
+    [/reflectionbot/, 'ReflectionBot'],
+    [/bytespider/, 'Bytespider'],
+    [/amazonbot/, 'Amazonbot'],
+    [/meta-externalagent|meta-externalfetcher|facebookbot/, 'Meta-ExternalAgent'],
+    [/applebot/, 'Applebot'],
+    [/ccbot/, 'CCBot'],
+    [/cohere-ai/, 'Cohere-AI'],
+    [/mistralai-user/, 'MistralAI'],
+    [/youbot/, 'YouBot'],
+    [/diffbot/, 'Diffbot'],
+    [/timpibot/, 'Timpibot'],
+    [/omgili|webzio/, 'Webz.io'],
+    [/yandexbot|yandeximages|yandex/, 'YandexBot'],
+    [/duckduckbot|duckassistbot/, 'DuckDuckBot'],
     [/baiduspider/, 'Baiduspider'],
-    [/gptbot|chatgpt-user|oai-searchbot/, 'GPTBot'],
-    [/claudebot|anthropic/, 'ClaudeBot'],
-    [/ahrefsbot/, 'AhrefsBot'],
-    [/semrushbot/, 'SemrushBot'],
-    [/facebookexternalhit|twitterbot|whatsapp|telegrambot|slackbot/, 'SocialPreviewBot'],
-    [/bot|crawl|spider|slurp/, 'CrawlerLainnya'],
+    [/petalbot/, 'PetalBot'],
+    [/seznambot/, 'SeznamBot'],
+    [/sogou/, 'SogouSpider'],
+    [/qwantify|qwantbot/, 'Qwantify'],
+    [/coccocbot/, 'CocCocBot'],
+    [/mojeekbot/, 'MojeekBot'],
+    [/ahrefsbot|ahrefssiteaudit/, 'AhrefsBot'],
+    [/semrushbot|siteauditbot/, 'SemrushBot'],
+    [/mj12bot/, 'MJ12bot'],
+    [/dotbot/, 'DotBot'],
+    [/blexbot/, 'BLEXBot'],
+    [/dataforseobot/, 'DataForSeoBot'],
+    [/screaming frog/, 'ScreamingFrog'],
+    [/ia_archiver|archive\.org_bot/, 'Archive.org'],
+    [/chrome-lighthouse|lighthouse/, 'Lighthouse'],
+    [/whatsapp/, 'WhatsAppBot'],
+    [/telegrambot/, 'TelegramBot'],
+    [/facebookexternalhit|facebot/, 'FacebookPreview'],
+    [/twitterbot/, 'X/TwitterBot'],
+    [/linkedinbot/, 'LinkedInBot'],
+    [/discordbot/, 'DiscordBot'],
+    [/slackbot/, 'SlackBot'],
+    [/pinterestbot|pinterest/, 'PinterestBot'],
+    [/uptimerobot|better stack|statuscake|pingdom|hetrixtools/, 'UptimeMonitor'],
+    [/headlesschrome/, 'HeadlessChrome'],
   ];
 
   for (const [regex, label] of bots) {
@@ -469,6 +557,12 @@ function detectBot(userAgent) {
       return { viewerType: 'bot', botName: label };
     }
   }
+
+  if (/bot|crawl|spider|slurp|fetcher|scraper|archiver/.test(ua)) {
+    const extracted = extractGenericCrawlerToken(raw);
+    return { viewerType: 'bot', botName: extracted || 'CrawlerLainnya' };
+  }
+
   return { viewerType: 'human', botName: null };
 }
 
@@ -707,13 +801,35 @@ async function cleanupUnusedD1Image(env, imageUrl, excludingSlug = '') {
   return true;
 }
 
-async function logPageView(request, env, slug, refererOverride = '') {
+async function logPageView(
+  request,
+  env,
+  slug,
+  refererOverride = '',
+  uaOverride = '',
+  countryOverride = ''
+) {
   try {
-    const ua = request.headers.get('User-Agent') || '';
-    const country = request.headers.get('CF-IPCountry') || '';
+    const ua = uaOverride || request.headers.get('User-Agent') || '';
+    const country = countryOverride || request.headers.get('CF-IPCountry') || '';
     const referer = refererOverride || request.headers.get('Referer') || '';
     const { viewerType, botName } = detectBot(ua);
-    const now = new Date().toISOString();
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+
+    if (viewerType === 'bot' && botName) {
+      const dedupeSince = new Date(nowMs - 15000).toISOString();
+      const recentBotHit = await env.DB.prepare(
+        `SELECT 1 FROM page_views
+         WHERE slug = ?1 AND viewer_type = 'bot' AND bot_name = ?2 AND viewed_at >= ?3
+         LIMIT 1`
+      )
+        .bind(slug, botName, dedupeSince)
+        .first();
+      if (recentBotHit) {
+        return;
+      }
+    }
 
     await env.DB.prepare(
       `INSERT INTO page_views (slug, viewer_type, bot_name, user_agent, country, referer, viewed_at)
@@ -3085,16 +3201,49 @@ export default {
         .first();
 
       const crawlersRes = await env.DB.prepare(
-        `SELECT bot_name AS botName, COUNT(*) AS count, MAX(viewed_at) AS lastSeen
+        `SELECT bot_name AS botName, user_agent AS userAgent, COUNT(*) AS count, MAX(viewed_at) AS lastSeen
          FROM page_views
          WHERE viewer_type = 'bot'
            AND (?1 IS NULL OR viewed_at >= ?1)
            AND (?2 IS NULL OR viewed_at < ?2)
-         GROUP BY bot_name
+         GROUP BY bot_name, user_agent
          ORDER BY count DESC`
       )
         .bind(detailStartIso, detailEndIso)
         .all();
+
+      const mergedCrawlersMap = new Map();
+      for (const row of crawlersRes.results || []) {
+        const rawBotName = String(row?.botName || '').trim();
+        const rawUa = String(row?.userAgent || '').trim();
+        const shouldReclassify =
+          Boolean(rawUa) &&
+          (!rawBotName ||
+            rawBotName === 'CrawlerLainnya' ||
+            rawBotName === 'OtherCrawler' ||
+            rawBotName === 'SocialPreviewBot');
+        const resolvedBotName =
+          (shouldReclassify ? detectBot(rawUa).botName : null) || rawBotName || 'CrawlerLainnya';
+
+        const prev = mergedCrawlersMap.get(resolvedBotName);
+        const rowCount = Number(row?.count || 0);
+        const rowLastSeen = String(row?.lastSeen || '');
+        const nextLastSeen =
+          prev?.lastSeen && prev.lastSeen > rowLastSeen ? prev.lastSeen : rowLastSeen;
+        const nextSampleUa =
+          prev?.lastSeen && prev.lastSeen > rowLastSeen
+            ? prev.sampleUserAgent || rawUa
+            : rawUa || prev?.sampleUserAgent || '';
+        mergedCrawlersMap.set(resolvedBotName, {
+          botName: resolvedBotName,
+          count: (prev?.count || 0) + rowCount,
+          lastSeen: nextLastSeen,
+          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
+        });
+      }
+      const normalizedCrawlers = Array.from(mergedCrawlersMap.values()).sort(
+        (a, b) => b.count - a.count
+      );
 
       const topNotesRes = await env.DB.prepare(
         `SELECT
@@ -3115,11 +3264,31 @@ export default {
         .all();
 
       const recentRes = await env.DB.prepare(
-        `SELECT slug, viewer_type AS viewerType, bot_name AS botName, viewed_at AS viewedAt
+        `SELECT slug, viewer_type AS viewerType, bot_name AS botName, user_agent AS userAgent, viewed_at AS viewedAt
          FROM page_views
          ORDER BY viewed_at DESC
          LIMIT 20`
       ).all();
+
+      const normalizedRecentLogs = (recentRes.results || []).map((item) => {
+        let botName = item.botName || null;
+        if (
+          item.viewerType === 'bot' &&
+          item.userAgent &&
+          (!botName ||
+            botName === 'CrawlerLainnya' ||
+            botName === 'OtherCrawler' ||
+            botName === 'SocialPreviewBot')
+        ) {
+          botName = detectBot(item.userAgent).botName || botName;
+        }
+        return {
+          slug: item.slug,
+          viewerType: item.viewerType,
+          botName,
+          viewedAt: item.viewedAt,
+        };
+      });
 
       const totalViews = Number(totals?.totalViews || 0);
       const humanViews = Number(totals?.humanViews || 0);
@@ -3159,9 +3328,9 @@ export default {
             humanViews: Number(detailTotals?.humanViews || 0),
             botViews: Number(detailTotals?.botViews || 0),
           },
-          crawlers: crawlersRes.results || [],
+          crawlers: normalizedCrawlers,
           topNotes: topNotesRes.results || [],
-          recentLogs: recentRes.results || [],
+          recentLogs: normalizedRecentLogs,
         },
         200,
         request,
@@ -3446,6 +3615,21 @@ export default {
           }
         }
 
+        const forwardedUa = String(request.headers.get('X-Original-User-Agent') || '').trim();
+        const forwardedReferer = String(request.headers.get('X-Original-Referer') || '').trim();
+        const forwardedCountry = String(request.headers.get('X-Original-Country') || '').trim();
+        const isEdgeBot = Boolean(forwardedUa) && detectBot(forwardedUa).viewerType === 'bot';
+        if (isEdgeBot) {
+          await logPageView(
+            request,
+            env,
+            note.slug,
+            forwardedReferer,
+            forwardedUa,
+            forwardedCountry
+          );
+        }
+
         return jsonResponse(
           {
             found: true,
@@ -3491,7 +3675,11 @@ export default {
           200,
           request,
           env,
-          { 'Cache-Control': 'public, max-age=60, stale-while-revalidate=300' }
+          {
+            'Cache-Control': isEdgeBot
+              ? 'no-store'
+              : 'public, max-age=60, stale-while-revalidate=300',
+          }
         );
       }
 

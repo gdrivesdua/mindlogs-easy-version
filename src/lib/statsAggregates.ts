@@ -230,3 +230,121 @@ export function computePublishedArticleAggregates(
 
   return result;
 }
+
+const GENERIC_UA_TOKENS = new Set([
+  'mozilla',
+  'applewebkit',
+  'khtml',
+  'gecko',
+  'chrome',
+  'safari',
+  'firefox',
+  'edge',
+  'edg',
+  'opr',
+  'opera',
+  'compatible',
+  'mobile',
+  'linux',
+  'android',
+  'windows',
+  'macintosh',
+  'http',
+  'https',
+  'www',
+  'bot',
+  'crawler',
+  'spider',
+  'slurp',
+]);
+
+function extractGenericCrawlerToken(userAgent: string): string | null {
+  const withoutUrls = String(userAgent || '').replace(/https?:\/\/[^\s);]+/gi, ' ');
+  const tokens = withoutUrls.match(/[A-Za-z][A-Za-z0-9._-]{2,48}(?:\/[0-9A-Za-z._-]+)?/g) || [];
+
+  for (const token of tokens) {
+    const base = token.split('/')[0].replace(/^[._-]+|[._-]+$/g, '');
+    const lower = base.toLowerCase();
+    if (!base || base.length < 4 || GENERIC_UA_TOKENS.has(lower)) continue;
+    if (/(?:bot|crawl|spider|slurp|fetcher|scraper|archiver)/i.test(base)) {
+      return base;
+    }
+  }
+  return null;
+}
+
+export function detectBotFromUserAgent(userAgent: string): { isBot: boolean; botName: string | null } {
+  const raw = String(userAgent || '');
+  const lower = raw.toLowerCase();
+  if (!lower) return { isBot: false, botName: null };
+
+  const bots: Array<[RegExp, string]> = [
+    [/google-inspectiontool/, 'Google-InspectionTool'],
+    [/storebot-google/, 'Storebot-Google'],
+    [/googleother/, 'GoogleOther'],
+    [/google-extended/, 'Google-Extended'],
+    [
+      /googlebot|adsbot-google|apis-google|mediapartners-google|feedfetcher-google|google-read-aloud|googleproducer/,
+      'Googlebot',
+    ],
+    [/bingbot|msnbot|adidxbot|bingpreview/, 'Bingbot'],
+    [/oai-searchbot/, 'OAI-SearchBot'],
+    [/chatgpt-user/, 'ChatGPT-User'],
+    [/gptbot/, 'GPTBot'],
+    [/claudebot|claude-web|claude-user|anthropic-ai/, 'ClaudeBot'],
+    [/perplexitybot|perplexity-user/, 'PerplexityBot'],
+    [/reflectionbot/, 'ReflectionBot'],
+    [/bytespider/, 'Bytespider'],
+    [/amazonbot/, 'Amazonbot'],
+    [/meta-externalagent|meta-externalfetcher|facebookbot/, 'Meta-ExternalAgent'],
+    [/applebot/, 'Applebot'],
+    [/ccbot/, 'CCBot'],
+    [/cohere-ai/, 'Cohere-AI'],
+    [/mistralai-user/, 'MistralAI'],
+    [/youbot/, 'YouBot'],
+    [/diffbot/, 'Diffbot'],
+    [/timpibot/, 'Timpibot'],
+    [/omgili|webzio/, 'Webz.io'],
+    [/yandexbot|yandeximages|yandex/, 'YandexBot'],
+    [/duckduckbot|duckassistbot/, 'DuckDuckBot'],
+    [/baiduspider/, 'Baiduspider'],
+    [/petalbot/, 'PetalBot'],
+    [/seznambot/, 'SeznamBot'],
+    [/sogou/, 'SogouSpider'],
+    [/qwantify|qwantbot/, 'Qwantify'],
+    [/coccocbot/, 'CocCocBot'],
+    [/mojeekbot/, 'MojeekBot'],
+    [/ahrefsbot|ahrefssiteaudit/, 'AhrefsBot'],
+    [/semrushbot|siteauditbot/, 'SemrushBot'],
+    [/mj12bot/, 'MJ12bot'],
+    [/dotbot/, 'DotBot'],
+    [/blexbot/, 'BLEXBot'],
+    [/dataforseobot/, 'DataForSeoBot'],
+    [/screaming frog/, 'ScreamingFrog'],
+    [/ia_archiver|archive\.org_bot/, 'Archive.org'],
+    [/chrome-lighthouse|lighthouse/, 'Lighthouse'],
+    [/whatsapp/, 'WhatsAppBot'],
+    [/telegrambot/, 'TelegramBot'],
+    [/facebookexternalhit|facebot/, 'FacebookPreview'],
+    [/twitterbot/, 'X/TwitterBot'],
+    [/linkedinbot/, 'LinkedInBot'],
+    [/discordbot/, 'DiscordBot'],
+    [/slackbot/, 'SlackBot'],
+    [/pinterestbot|pinterest/, 'PinterestBot'],
+    [/uptimerobot|better stack|statuscake|pingdom|hetrixtools/, 'UptimeMonitor'],
+    [/headlesschrome/, 'HeadlessChrome'],
+  ];
+
+  for (const [pattern, name] of bots) {
+    if (pattern.test(lower)) {
+      return { isBot: true, botName: name };
+    }
+  }
+
+  if (/bot|crawl|spider|slurp|fetcher|scraper|archiver/.test(lower)) {
+    const extracted = extractGenericCrawlerToken(raw);
+    return { isBot: true, botName: extracted || 'CrawlerLainnya' };
+  }
+
+  return { isBot: false, botName: null };
+}

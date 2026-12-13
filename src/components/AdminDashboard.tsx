@@ -3925,7 +3925,15 @@ export function AdminDashboard({
                           {stats.crawlers.map((c) => (
                             <tr key={c.botName}>
                               <td className="py-2.5 font-medium text-slate-900 dark:text-slate-100">
-                                {c.botName}
+                                <div>{c.botName}</div>
+                                {c.sampleUserAgent && (
+                                  <div
+                                    title={c.sampleUserAgent}
+                                    className="mt-0.5 text-[11px] font-mono font-normal text-slate-500 dark:text-slate-400 break-all line-clamp-2 max-w-[320px]"
+                                  >
+                                    {c.sampleUserAgent}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-2.5 text-right">{c.count.toLocaleString()}</td>
                               <td className="py-2.5 text-right text-slate-500">
