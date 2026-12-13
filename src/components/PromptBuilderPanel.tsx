@@ -32,10 +32,11 @@ interface PromptBuilderDraft {
   ruleNoH1: boolean;
   ruleSingleMdFile: boolean;
   humanTouchEnabled: boolean;
+  humanFirstHandExp: boolean;
+  humanAiCadence: boolean;
+  humanClearStance: boolean;
   humanTypoEnabled: boolean;
   humanTypoMaxPerArticle: number;
-  humanSentenceRhythm: boolean;
-  humanReflectiveTone: boolean;
 }
 
 interface PromptBuilderPanelProps {
@@ -60,10 +61,11 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   ruleNoH1: true,
   ruleSingleMdFile: true,
   humanTouchEnabled: false,
+  humanFirstHandExp: true,
+  humanAiCadence: true,
+  humanClearStance: true,
   humanTypoEnabled: true,
   humanTypoMaxPerArticle: 2,
-  humanSentenceRhythm: true,
-  humanReflectiveTone: true,
 };
 
 const QUICK_LANGUAGES = ['Bahasa Indonesia', 'English', 'Basa Jawa', 'Bahasa Melayu'];
@@ -79,7 +81,10 @@ function loadSavedDraft(): PromptBuilderDraft {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DRAFT;
-    const parsed = JSON.parse(raw) as Partial<PromptBuilderDraft>;
+    const parsed = JSON.parse(raw) as Partial<PromptBuilderDraft> & {
+      humanSentenceRhythm?: boolean;
+      humanReflectiveTone?: boolean;
+    };
     if (!parsed || typeof parsed !== 'object') return DEFAULT_DRAFT;
     return {
       var_akibat: typeof parsed.var_akibat === 'string' ? parsed.var_akibat : '',
@@ -101,13 +106,27 @@ function loadSavedDraft(): PromptBuilderDraft {
         typeof parsed.ruleSingleMdFile === 'boolean' ? parsed.ruleSingleMdFile : true,
       humanTouchEnabled:
         typeof parsed.humanTouchEnabled === 'boolean' ? parsed.humanTouchEnabled : false,
+      humanFirstHandExp:
+        typeof parsed.humanFirstHandExp === 'boolean'
+          ? parsed.humanFirstHandExp
+          : typeof parsed.humanReflectiveTone === 'boolean'
+          ? parsed.humanReflectiveTone
+          : true,
+      humanAiCadence:
+        typeof parsed.humanAiCadence === 'boolean'
+          ? parsed.humanAiCadence
+          : typeof parsed.humanSentenceRhythm === 'boolean'
+          ? parsed.humanSentenceRhythm
+          : true,
+      humanClearStance:
+        typeof parsed.humanClearStance === 'boolean'
+          ? parsed.humanClearStance
+          : typeof parsed.humanReflectiveTone === 'boolean'
+          ? parsed.humanReflectiveTone
+          : true,
       humanTypoEnabled:
         typeof parsed.humanTypoEnabled === 'boolean' ? parsed.humanTypoEnabled : true,
       humanTypoMaxPerArticle: clampTypoMax(parsed.humanTypoMaxPerArticle),
-      humanSentenceRhythm:
-        typeof parsed.humanSentenceRhythm === 'boolean' ? parsed.humanSentenceRhythm : true,
-      humanReflectiveTone:
-        typeof parsed.humanReflectiveTone === 'boolean' ? parsed.humanReflectiveTone : true,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -239,15 +258,21 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       const humanRules: string[] = [];
       const typoLimit = clampTypoMax(draft.humanTypoMaxPerArticle);
 
-      if (draft.humanSentenceRhythm) {
+      if (draft.humanFirstHandExp) {
         humanRules.push(
-          '- Ritme kalimat & variasi panjang paragraf: hindari pola kalimat yang seragam atau transisi robotik berulang (seperti "Di era modern ini...", "Kesimpulannya..." secara kaku); gunakan variasi kalimat pendek-menengah yang mengalir alami.'
+          '- Pengalaman Nyata & Konteks Lokal (First-Hand Experience): gunakan detail konkret dan situasi sehari-hari yang familier (keluarga, kerja, keseharian sekitar) alih-alih contoh generik abstrak; akui pula keterbatasan atau trade-off (kapan sebuah cara berhasil, dan kapan cara yang sama justru gagal atau merepotkan).'
         );
       }
 
-      if (draft.humanReflectiveTone) {
+      if (draft.humanAiCadence) {
         humanRules.push(
-          '- Nada penuturan reflektif / pengalaman nyata: gunakan sudut pandang yang membumi dan jujur (mengakui nuansa, trade-off, atau catatan lapangan) tanpa berlebihan.'
+          '- Pecah Pola "AI Cadence" (Ritme Kalimat & Transisi): campurkan kalimat pendek yang lugas dengan kalimat lebih panjang yang mengalir alami; hindari penumpukan frasa klise/robotik di awal paragraf ("Di era modern ini,", "Pada akhirnya,", "Selain itu,", "Tidak dapat dipungkiri") agar lompatan ke inti poin terasa natural; gunakan bahasa percakapan yang wajar dan membumi sesuai pembaca target.'
+        );
+      }
+
+      if (draft.humanClearStance) {
+        humanRules.push(
+          '- Sudut Pandang & Sikap yang Jelas (Voice & Realitas Lapangan): ambil posisi atau keberpihakan argumen yang tegas dan beralasan (mana yang paling krusial), bukan sekadar merangkum pro-kontra secara datar; pertentangkan teori ideal dengan realitas di lapangan (selaras dengan alur kontras Akibat–Maka–Padahal–Bahkan–Tetapi dari Tahap 1).'
         );
       }
 
@@ -255,14 +280,14 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
         humanRules.push(
           `- Luput 1 huruf (typo kecil manusiawi): selipkan maksimal ${typoLimit} kali per artikel secara wajar hanya pada kata umum di paragraf narasi.`
         );
-        humanRules.push(
-          '- Batas aman kualitas & SEO/E-E-A-T: JANGAN mengubah heading (H2/H3), istilah teknis/kode, angka/data, URL/tautan, nama merek, atau kata kunci utama saat menyelipkan luput 1 huruf; pastikan teks tetap terbaca wajar dan tidak terlihat rusak/asal-asalan.'
-        );
       }
 
       if (humanRules.length > 0) {
+        humanRules.push(
+          '- Aturan Pengaman Kualitas (SEO & E-E-A-T): tetap jaga keakuratan dan struktur; JANGAN mengubah heading (H2/H3), istilah teknis/kode, angka/data, URL/tautan, nama merek, atau kata kunci utama (terutama saat menyelipkan luput 1 huruf), agar artikel tetap kredibel, rapi, dan terbaca wajar.'
+        );
         lines.push('');
-        lines.push('Tambahan Gaya Penulisan Humanis (Natural Imperfection):');
+        lines.push('Tambahan Gaya Penulisan Humanis (Human Touch / Natural Imperfection):');
         lines.push(...humanRules);
       }
     }
@@ -281,10 +306,11 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     draft.ruleNoH1,
     draft.ruleSingleMdFile,
     draft.humanTouchEnabled,
+    draft.humanFirstHandExp,
+    draft.humanAiCadence,
+    draft.humanClearStance,
     draft.humanTypoEnabled,
     draft.humanTypoMaxPerArticle,
-    draft.humanSentenceRhythm,
-    draft.humanReflectiveTone,
   ]);
 
   const handleCopyPrompt = async (stage: 1 | 2) => {
@@ -325,10 +351,11 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       ruleNoH1: true,
       ruleSingleMdFile: true,
       humanTouchEnabled: false,
+      humanFirstHandExp: true,
+      humanAiCadence: true,
+      humanClearStance: true,
       humanTypoEnabled: true,
       humanTypoMaxPerArticle: 2,
-      humanSentenceRhythm: true,
-      humanReflectiveTone: true,
     }));
     setCopyToast(null);
   };
@@ -925,7 +952,85 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                 {draft.humanTouchEnabled && (
                   <div className="pt-2 border-t border-amber-200/80 dark:border-amber-800/50 space-y-3">
                     <div className="space-y-2.5">
-                      {/* 1. Luput 1 huruf */}
+                      {/* Pilar 1: Pengalaman Nyata & Konteks Lokal */}
+                      <div className="rounded-lg border border-amber-200/70 dark:border-amber-800/50 bg-white/85 dark:bg-slate-900/70 p-3">
+                        <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={draft.humanFirstHandExp}
+                            onChange={(e) => updateField('humanFirstHandExp', e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                          />
+                          <div className="space-y-1">
+                            <span className="font-semibold block">
+                              1. Pengalaman Nyata &amp; Konteks Lokal (First-Hand Experience)
+                            </span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <li>
+                                Gunakan detail konkret &amp; situasi sehari-hari yang familier (keluarga, kerja, keseharian sekitar) alih-alih contoh generik abstrak.
+                              </li>
+                              <li>
+                                Akui keterbatasan atau <em>trade-off</em> (kapan sebuah cara berhasil, dan kapan cara yang sama justru gagal atau merepotkan).
+                              </li>
+                            </ul>
+                          </div>
+                        </label>
+                      </div>
+
+                      {/* Pilar 2: Pecah Pola "AI Cadence" */}
+                      <div className="rounded-lg border border-amber-200/70 dark:border-amber-800/50 bg-white/85 dark:bg-slate-900/70 p-3">
+                        <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={draft.humanAiCadence}
+                            onChange={(e) => updateField('humanAiCadence', e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                          />
+                          <div className="space-y-1">
+                            <span className="font-semibold block">
+                              2. Pecah Pola &ldquo;AI Cadence&rdquo; (Ritme Kalimat &amp; Transisi)
+                            </span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <li>
+                                Campurkan kalimat pendek yang lugas dengan kalimat lebih panjang yang mengalir alami.
+                              </li>
+                              <li>
+                                Hindari penumpukan frasa klise/robotik di awal paragraf (&ldquo;Di era modern ini,&rdquo;, &ldquo;Pada akhirnya,&rdquo;, &ldquo;Selain itu,&rdquo;, &ldquo;Tidak dapat dipungkiri&rdquo;); biarkan lompatan ke inti poin terasa natural.
+                              </li>
+                              <li>
+                                Gunakan bahasa percakapan yang wajar dan membumi sesuai pembaca target.
+                              </li>
+                            </ul>
+                          </div>
+                        </label>
+                      </div>
+
+                      {/* Pilar 3: Sudut Pandang & Sikap yang Jelas */}
+                      <div className="rounded-lg border border-amber-200/70 dark:border-amber-800/50 bg-white/85 dark:bg-slate-900/70 p-3">
+                        <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={draft.humanClearStance}
+                            onChange={(e) => updateField('humanClearStance', e.target.checked)}
+                            className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                          />
+                          <div className="space-y-1">
+                            <span className="font-semibold block">
+                              3. Sudut Pandang &amp; Sikap yang Jelas (Voice &amp; Realitas Lapangan)
+                            </span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <li>
+                                Ambil posisi atau keberpihakan argumen yang tegas dan beralasan (mana yang paling krusial), bukan sekadar merangkum pro-kontra secara datar.
+                              </li>
+                              <li>
+                                Pertentangkan teori ideal dengan realitas di lapangan (selaras dengan alur kontras Akibat–Maka–Padahal–Bahkan–Tetapi dari Tahap 1).
+                              </li>
+                            </ul>
+                          </div>
+                        </label>
+                      </div>
+
+                      {/* 4. Luput 1 huruf (typo kecil manusiawi) */}
                       <div className="rounded-lg border border-amber-200/70 dark:border-amber-800/50 bg-white/85 dark:bg-slate-900/70 p-3 space-y-2">
                         <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
                           <input
@@ -990,42 +1095,6 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {/* 2. Ritme kalimat & variasi panjang paragraf */}
-                      <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none px-1">
-                        <input
-                          type="checkbox"
-                          checked={draft.humanSentenceRhythm}
-                          onChange={(e) => updateField('humanSentenceRhythm', e.target.checked)}
-                          className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                        />
-                        <div className="space-y-0.5">
-                          <span className="font-semibold block">
-                            Ritme kalimat &amp; variasi panjang paragraf
-                          </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                            Hindari pola seragam atau transisi robotik berulang (&ldquo;Di era modern ini...&rdquo;, &ldquo;Kesimpulannya...&rdquo;); padukan kalimat pendek-menengah yang mengalir alami.
-                          </span>
-                        </div>
-                      </label>
-
-                      {/* 3. Nada penuturan reflektif / pengalaman nyata */}
-                      <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none px-1">
-                        <input
-                          type="checkbox"
-                          checked={draft.humanReflectiveTone}
-                          onChange={(e) => updateField('humanReflectiveTone', e.target.checked)}
-                          className="mt-0.5 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
-                        />
-                        <div className="space-y-0.5">
-                          <span className="font-semibold block">
-                            Nada penuturan reflektif / pengalaman nyata
-                          </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                            Sudut pandang yang membumi dan jujur (mengakui nuansa, trade-off, atau catatan lapangan) tanpa berlebihan.
-                          </span>
-                        </div>
-                      </label>
                     </div>
 
                     {/* Aturan Pengaman Kualitas */}
