@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-const WORKER_SCRIPT_VERSION = '2026-12-13.stats-periods-v9';
+const WORKER_SCRIPT_VERSION = '2026-12-13.stats-detail-filter-v10';
 const TAG_INDEX_MIN_NOTES = 3;
 
 const MAX_IMAGE_BYTES = 550 * 1024; // Batas aman ukuran gambar Base64 di row D1 (~550 KB)
@@ -3063,13 +3063,38 @@ export default {
         .bind(todayStartIso, last7StartIso, last15StartIso, monthStartIso)
         .first();
 
+      const parseOptionalIso = (paramName) => {
+        const raw = url.searchParams.get(paramName);
+        if (!raw) return null;
+        const parsedMs = Date.parse(raw);
+        return Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : null;
+      };
+      const detailStartIso = parseOptionalIso('detailStart');
+      const detailEndIso = parseOptionalIso('detailEnd');
+
+      const detailTotals = await env.DB.prepare(
+        `SELECT
+           COUNT(*) AS totalViews,
+           SUM(CASE WHEN viewer_type = 'human' THEN 1 ELSE 0 END) AS humanViews,
+           SUM(CASE WHEN viewer_type = 'bot' THEN 1 ELSE 0 END) AS botViews
+         FROM page_views
+         WHERE (?1 IS NULL OR viewed_at >= ?1)
+           AND (?2 IS NULL OR viewed_at < ?2)`
+      )
+        .bind(detailStartIso, detailEndIso)
+        .first();
+
       const crawlersRes = await env.DB.prepare(
         `SELECT bot_name AS botName, COUNT(*) AS count, MAX(viewed_at) AS lastSeen
          FROM page_views
          WHERE viewer_type = 'bot'
+           AND (?1 IS NULL OR viewed_at >= ?1)
+           AND (?2 IS NULL OR viewed_at < ?2)
          GROUP BY bot_name
          ORDER BY count DESC`
-      ).all();
+      )
+        .bind(detailStartIso, detailEndIso)
+        .all();
 
       const topNotesRes = await env.DB.prepare(
         `SELECT
@@ -3080,10 +3105,14 @@ export default {
            SUM(CASE WHEN v.viewer_type = 'bot' THEN 1 ELSE 0 END) AS botViews
          FROM page_views v
          LEFT JOIN notes n ON n.slug = v.slug
+         WHERE (?1 IS NULL OR v.viewed_at >= ?1)
+           AND (?2 IS NULL OR v.viewed_at < ?2)
          GROUP BY v.slug
          ORDER BY views DESC
          LIMIT 10`
-      ).all();
+      )
+        .bind(detailStartIso, detailEndIso)
+        .all();
 
       const recentRes = await env.DB.prepare(
         `SELECT slug, viewer_type AS viewerType, bot_name AS botName, viewed_at AS viewedAt
@@ -3124,6 +3153,11 @@ export default {
               humanViews: Number(totals?.monthHumanViews || 0),
               botViews: Number(totals?.monthBotViews || 0),
             },
+          },
+          detailSummary: {
+            totalViews: Number(detailTotals?.totalViews || 0),
+            humanViews: Number(detailTotals?.humanViews || 0),
+            botViews: Number(detailTotals?.botViews || 0),
           },
           crawlers: crawlersRes.results || [],
           topNotes: topNotesRes.results || [],

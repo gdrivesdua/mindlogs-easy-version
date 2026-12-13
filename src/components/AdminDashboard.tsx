@@ -83,8 +83,13 @@ import {
 import { TAG_INDEX_MIN_NOTES, resolveAbsoluteImageUrl } from '../lib/seo';
 import {
   computePublishedArticleAggregates,
+  getDaysInMonth,
   getStatsPeriodBoundaries,
+  resolveDetailTimeRange,
+  type CustomDateFilter,
+  type DetailTempoKey,
   type StatsPeriodKey,
+  type StatsTimeRange,
 } from '../lib/statsAggregates';
 import { buildFrontpageSocialCopy } from '../lib/socialSeoCopy';
 import {
@@ -247,6 +252,16 @@ export function AdminDashboard({
   });
   const [stats, setStats] = useState<VaultStats | null>(null);
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriodKey>('total');
+  const [detailTempo, setDetailTempo] = useState<DetailTempoKey>('total');
+  const [customDateFilter, setCustomDateFilter] = useState<CustomDateFilter>(() => {
+    const now = new Date();
+    return {
+      year: now.getFullYear(),
+      month: now.getMonth() + 1,
+      day: now.getDate(),
+    };
+  });
+  const statsRequestIdRef = useRef(0);
   const [loadingStats, setLoadingStats] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -867,29 +882,46 @@ export function AdminDashboard({
     }
   }, [composeRequestNonce, setTab]);
 
-  const loadStats = async () => {
-    setLoadingStats(true);
-    try {
-      const data = await storage.getStats(notes);
-      setStats(data);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : en
-          ? 'Failed to load statistics.'
-          : 'Gagal memuat statistik.'
-      );
-    } finally {
-      setLoadingStats(false);
-    }
-  };
+  const detailTimeRange = useMemo(
+    () => resolveDetailTimeRange(detailTempo, customDateFilter),
+    [detailTempo, customDateFilter]
+  );
+
+  const loadStats = useCallback(
+    async (rangeOverride?: StatsTimeRange) => {
+      const reqId = ++statsRequestIdRef.current;
+      setLoadingStats(true);
+      try {
+        const targetRange =
+          rangeOverride ?? resolveDetailTimeRange(detailTempo, customDateFilter);
+        const data = await storage.getStats(notes, targetRange);
+        if (reqId === statsRequestIdRef.current) {
+          setStats(data);
+        }
+      } catch (err) {
+        if (reqId === statsRequestIdRef.current) {
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : en
+              ? 'Failed to load statistics.'
+              : 'Gagal memuat statistik.'
+          );
+        }
+      } finally {
+        if (reqId === statsRequestIdRef.current) {
+          setLoadingStats(false);
+        }
+      }
+    },
+    [storage, notes, detailTempo, customDateFilter, en]
+  );
 
   useEffect(() => {
     if (tab === 'stats') {
-      loadStats();
+      void loadStats(detailTimeRange);
     }
-  }, [tab]);
+  }, [tab, detailTimeRange, loadStats]);
 
   const publishedAggregates = useMemo(
     () => computePublishedArticleAggregates(notes, getStatsPeriodBoundaries()),
@@ -3376,7 +3408,7 @@ export function AdminDashboard({
             </p>
             <button
               type="button"
-              onClick={loadStats}
+              onClick={() => void loadStats()}
               disabled={loadingStats}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800"
             >
@@ -3610,77 +3642,351 @@ export function AdminDashboard({
             </div>
           </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5">
-              <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white mb-4">
-                {en ? 'Bot & Search Engine Crawler Detection' : 'Deteksi Bot & Search Engine Crawler'}
-              </h3>
-              {!stats || stats.crawlers.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {en
-                    ? 'No crawler visits recorded yet. Once Googlebot/Bingbot accesses your D1 Worker, entries will appear here.'
-                    : 'Belum ada kunjungan crawler yang tercatat. Saat Googlebot/Bingbot mengakses Worker D1 Anda, daftar akan muncul di sini.'}
-                </p>
-              ) : (
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                      <th className="py-2 text-left">Crawler</th>
-                      <th className="py-2 text-right">{en ? 'Hits' : 'Hit'}</th>
-                      <th className="py-2 text-right">{en ? 'Last Seen' : 'Terakhir'}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
-                    {stats.crawlers.map((c) => (
-                      <tr key={c.botName}>
-                        <td className="py-2.5 font-medium text-slate-900 dark:text-slate-100">
-                          {c.botName}
-                        </td>
-                        <td className="py-2.5 text-right">{c.count}</td>
-                        <td className="py-2.5 text-right text-slate-500">
-                          {new Date(c.lastSeen).toLocaleDateString(en ? 'en-US' : 'id-ID')}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </section>
+          {/* Filter Tempo & Tanggal/Bulan/Tahun untuk Deteksi Bot & Catatan Paling Banyak Dibaca */}
+          {(() => {
+            const detailTempoOptions: Array<{ key: DetailTempoKey; label: string }> = [
+              { key: '1h', label: en ? '1 Hour' : '1 Jam' },
+              { key: '3h', label: en ? '3 Hours' : '3 Jam' },
+              { key: '6h', label: en ? '6 Hours' : '6 Jam' },
+              { key: '12h', label: en ? '12 Hours' : '12 Jam' },
+              { key: 'today', label: en ? 'Today' : 'Hari Ini' },
+              { key: '3d', label: en ? '3 Days' : '3 Hari' },
+              { key: '7d', label: en ? '7 Days' : '7 Hari Terakhir' },
+              { key: '15d', label: en ? '15 Days' : '15 Hari Terakhir' },
+              { key: 'month', label: en ? 'This Month' : 'Bulan Ini' },
+              { key: 'total', label: 'Total' },
+              {
+                key: 'custom',
+                label: en ? 'Pick Date / Month / Year' : 'Pilih Tanggal / Bulan / Tahun',
+              },
+            ];
 
-            <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5">
-              <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white mb-4">
-                {en ? 'Most Read Notes' : 'Catatan Paling Banyak Dibaca'}
-              </h3>
-              {!stats || stats.topNotes.length === 0 ? (
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {en
-                    ? 'No reading logs yet. Open any note to start recording view statistics.'
-                    : 'Belum ada log pembacaan catatan. Buka salah satu catatan untuk mulai merekam statistik.'}
-                </p>
-              ) : (
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                      <th className="py-2 text-left">{en ? 'Note' : 'Catatan'}</th>
-                      <th className="py-2 text-right">{en ? 'Human' : 'Manusia'}</th>
-                      <th className="py-2 text-right">Bot</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
-                    {stats.topNotes.map((item) => (
-                      <tr key={item.slug}>
-                        <td className="py-2.5 font-medium text-slate-900 dark:text-slate-100 truncate max-w-[200px]">
-                          {item.title}
-                        </td>
-                        <td className="py-2.5 text-right">{item.humanViews}</td>
-                        <td className="py-2.5 text-right">{item.botViews}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </section>
-          </div>
+            const currentYear = new Date().getFullYear();
+            let minYear = Math.min(2024, currentYear);
+            for (const n of notes) {
+              const ts = Date.parse(n.createdAt || n.updatedAt || '');
+              if (Number.isFinite(ts)) {
+                const yr = new Date(ts).getFullYear();
+                if (yr < minYear) minYear = yr;
+              }
+            }
+            const yearOptions: number[] = [];
+            for (let y = currentYear; y >= minYear; y--) {
+              yearOptions.push(y);
+            }
+
+            const monthNames = Array.from({ length: 12 }, (_, idx) => ({
+              value: idx + 1,
+              label: new Date(2026, idx, 1).toLocaleDateString(en ? 'en-US' : 'id-ID', {
+                month: 'long',
+              }),
+            }));
+
+            const maxDaysInSelectedMonth =
+              customDateFilter.month !== null
+                ? getDaysInMonth(customDateFilter.year, customDateFilter.month)
+                : 31;
+            const dayOptions = Array.from({ length: maxDaysInSelectedMonth }, (_, i) => i + 1);
+
+            const formatCustomDateLabel = (): string => {
+              if (customDateFilter.month === null) {
+                return en ? `Year ${customDateFilter.year}` : `Tahun ${customDateFilter.year}`;
+              }
+              const monthLabel =
+                monthNames.find((m) => m.value === customDateFilter.month)?.label ||
+                String(customDateFilter.month);
+              if (customDateFilter.day === null) {
+                return `${monthLabel} ${customDateFilter.year}`;
+              }
+              return `${customDateFilter.day} ${monthLabel} ${customDateFilter.year}`;
+            };
+
+            const activeDetailLabel =
+              detailTempo === 'custom'
+                ? formatCustomDateLabel()
+                : detailTempoOptions.find((o) => o.key === detailTempo)?.label || 'Total';
+
+            const isHourlyOrToday =
+              detailTempo === '1h' ||
+              detailTempo === '3h' ||
+              detailTempo === '6h' ||
+              detailTempo === '12h' ||
+              detailTempo === 'today';
+
+            const detailTotals = stats?.detailSummary ?? {
+              totalViews: stats?.totalViews ?? 0,
+              humanViews: stats?.humanViews ?? 0,
+              botViews: stats?.botViews ?? 0,
+            };
+
+            return (
+              <div className="space-y-4">
+                <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 sm:p-5 space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <Calendar className="w-4 h-4 ml-accent-text" />
+                        <span>
+                          {en
+                            ? 'Filter for Bot Detection & Most Read Notes'
+                            : 'Filter Tempo Deteksi Bot & Catatan Paling Banyak Dibaca'}
+                        </span>
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {en
+                          ? `Showing ${activeDetailLabel}: ${detailTotals.humanViews.toLocaleString()} human · ${detailTotals.botViews.toLocaleString()} bot (${detailTotals.totalViews.toLocaleString()} total)`
+                          : `Menampilkan periode ${activeDetailLabel}: ${detailTotals.humanViews.toLocaleString()} manusia · ${detailTotals.botViews.toLocaleString()} bot (${detailTotals.totalViews.toLocaleString()} total)`}
+                      </p>
+                    </div>
+                    {loadingStats && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                        <span>{en ? 'Updating...' : 'Memuat...'}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {detailTempoOptions.map((opt) => {
+                      const active = detailTempo === opt.key;
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => setDetailTempo(opt.key)}
+                          className={`px-2.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'ml-accent-bg border-transparent shadow-2xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {detailTempo === 'custom' && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/60 p-3.5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                      <div>
+                        <label
+                          htmlFor="stats-custom-day"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                        >
+                          {en ? 'Day (Tanggal)' : 'Tanggal'}
+                        </label>
+                        <select
+                          id="stats-custom-day"
+                          disabled={customDateFilter.month === null}
+                          value={customDateFilter.day ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setCustomDateFilter((prev) => ({
+                              ...prev,
+                              day: val ? Number(val) : null,
+                            }));
+                          }}
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                        >
+                          <option value="">
+                            {en ? 'All Days (Full Month)' : 'Semua Tanggal (1 Bulan)'}
+                          </option>
+                          {dayOptions.map((d) => (
+                            <option key={d} value={d}>
+                              {d}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="stats-custom-month"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                        >
+                          {en ? 'Month (Bulan)' : 'Bulan'}
+                        </label>
+                        <select
+                          id="stats-custom-month"
+                          value={customDateFilter.month ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) {
+                              setCustomDateFilter((prev) => ({
+                                ...prev,
+                                month: null,
+                                day: null,
+                              }));
+                              return;
+                            }
+                            const nextMonth = Number(val);
+                            setCustomDateFilter((prev) => {
+                              const maxD = getDaysInMonth(prev.year, nextMonth);
+                              return {
+                                ...prev,
+                                month: nextMonth,
+                                day: prev.day !== null ? Math.min(prev.day, maxD) : null,
+                              };
+                            });
+                          }}
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          <option value="">
+                            {en ? 'All Months (Full Year)' : 'Semua Bulan (1 Tahun)'}
+                          </option>
+                          {monthNames.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="stats-custom-year"
+                          className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                        >
+                          {en ? 'Year (Tahun)' : 'Tahun'}
+                        </label>
+                        <select
+                          id="stats-custom-year"
+                          value={customDateFilter.year}
+                          onChange={(e) => {
+                            const nextYear = Number(e.target.value);
+                            setCustomDateFilter((prev) => {
+                              if (prev.month === null || prev.day === null) {
+                                return { ...prev, year: nextYear };
+                              }
+                              const maxD = getDaysInMonth(nextYear, prev.month);
+                              return {
+                                ...prev,
+                                year: nextYear,
+                                day: Math.min(prev.day, maxD),
+                              };
+                            });
+                          }}
+                          className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        >
+                          {yearOptions.map((y) => (
+                            <option key={y} value={y}>
+                              {y}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const now = new Date();
+                          setCustomDateFilter({
+                            year: now.getFullYear(),
+                            month: now.getMonth() + 1,
+                            day: now.getDate(),
+                          });
+                        }}
+                        className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                      >
+                        {en ? 'Reset to Today' : 'Atur ke Hari Ini'}
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                        {en
+                          ? 'Bot & Search Engine Crawler Detection'
+                          : 'Deteksi Bot & Search Engine Crawler'}
+                      </h3>
+                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                        {activeDetailLabel}
+                      </span>
+                    </div>
+                    {!stats || stats.crawlers.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {en
+                          ? `No crawler visits recorded for "${activeDetailLabel}".`
+                          : `Belum ada kunjungan crawler yang tercatat pada periode "${activeDetailLabel}".`}
+                      </p>
+                    ) : (
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                            <th className="py-2 text-left">Crawler</th>
+                            <th className="py-2 text-right">{en ? 'Hits' : 'Hit'}</th>
+                            <th className="py-2 text-right">{en ? 'Last Seen' : 'Terakhir'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                          {stats.crawlers.map((c) => (
+                            <tr key={c.botName}>
+                              <td className="py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                                {c.botName}
+                              </td>
+                              <td className="py-2.5 text-right">{c.count.toLocaleString()}</td>
+                              <td className="py-2.5 text-right text-slate-500">
+                                {isHourlyOrToday
+                                  ? new Date(c.lastSeen).toLocaleString(en ? 'en-US' : 'id-ID', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : new Date(c.lastSeen).toLocaleDateString(en ? 'en-US' : 'id-ID')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </section>
+
+                  <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                      <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+                        {en ? 'Most Read Notes' : 'Catatan Paling Banyak Dibaca'}
+                      </h3>
+                      <span className="px-2 py-0.5 text-[10px] font-semibold rounded ml-accent-soft-bg">
+                        {activeDetailLabel}
+                      </span>
+                    </div>
+                    {!stats || stats.topNotes.length === 0 ? (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {en
+                          ? `No reading logs recorded for "${activeDetailLabel}".`
+                          : `Belum ada log pembacaan catatan pada periode "${activeDetailLabel}".`}
+                      </p>
+                    ) : (
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                            <th className="py-2 text-left">{en ? 'Note' : 'Catatan'}</th>
+                            <th className="py-2 text-right">{en ? 'Human' : 'Manusia'}</th>
+                            <th className="py-2 text-right">Bot</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                          {stats.topNotes.map((item) => (
+                            <tr key={item.slug}>
+                              <td className="py-2.5 font-medium text-slate-900 dark:text-slate-100 truncate max-w-[200px]">
+                                {item.title}
+                              </td>
+                              <td className="py-2.5 text-right">{item.humanViews.toLocaleString()}</td>
+                              <td className="py-2.5 text-right">{item.botViews.toLocaleString()}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </section>
+                </div>
+              </div>
+            );
+          })()}
         </div>
         );
       })()}

@@ -3,6 +3,30 @@ import { computeEditorTextStats } from './textStats';
 
 export type StatsPeriodKey = 'total' | 'today' | 'last7Days' | 'last15Days' | 'thisMonth';
 
+export type DetailTempoKey =
+  | '1h'
+  | '3h'
+  | '6h'
+  | '12h'
+  | 'today'
+  | '3d'
+  | '7d'
+  | '15d'
+  | 'month'
+  | 'total'
+  | 'custom';
+
+export interface CustomDateFilter {
+  year: number;
+  month: number | null; // 1-12, or null = whole year
+  day: number | null; // 1-31, or null = whole month
+}
+
+export interface StatsTimeRange {
+  startIso: string | null;
+  endIso: string | null;
+}
+
 export interface StatsPeriodBoundaries {
   todayStartMs: number;
   last7DaysStartMs: number;
@@ -36,6 +60,82 @@ function parseTimestampMs(raw?: string | null): number | null {
   if (!raw || typeof raw !== 'string') return null;
   const ms = Date.parse(raw);
   return Number.isFinite(ms) ? ms : null;
+}
+
+export function getDaysInMonth(year: number, month1To12: number): number {
+  return new Date(year, month1To12, 0).getDate();
+}
+
+export function resolveDetailTimeRange(
+  tempo: DetailTempoKey,
+  customDate: CustomDateFilter,
+  now: Date = new Date()
+): StatsTimeRange {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const d = now.getDate();
+  const nowMs = now.getTime();
+
+  switch (tempo) {
+    case '1h':
+      return { startIso: new Date(nowMs - 1 * 3600 * 1000).toISOString(), endIso: null };
+    case '3h':
+      return { startIso: new Date(nowMs - 3 * 3600 * 1000).toISOString(), endIso: null };
+    case '6h':
+      return { startIso: new Date(nowMs - 6 * 3600 * 1000).toISOString(), endIso: null };
+    case '12h':
+      return { startIso: new Date(nowMs - 12 * 3600 * 1000).toISOString(), endIso: null };
+    case 'today':
+      return { startIso: new Date(y, m, d, 0, 0, 0, 0).toISOString(), endIso: null };
+    case '3d':
+      return { startIso: new Date(y, m, d - 2, 0, 0, 0, 0).toISOString(), endIso: null };
+    case '7d':
+      return { startIso: new Date(y, m, d - 6, 0, 0, 0, 0).toISOString(), endIso: null };
+    case '15d':
+      return { startIso: new Date(y, m, d - 14, 0, 0, 0, 0).toISOString(), endIso: null };
+    case 'month':
+      return { startIso: new Date(y, m, 1, 0, 0, 0, 0).toISOString(), endIso: null };
+    case 'custom': {
+      const safeYear = Number.isFinite(customDate.year) ? customDate.year : y;
+      if (customDate.month === null) {
+        return {
+          startIso: new Date(safeYear, 0, 1, 0, 0, 0, 0).toISOString(),
+          endIso: new Date(safeYear + 1, 0, 1, 0, 0, 0, 0).toISOString(),
+        };
+      }
+      const safeMonth = Math.max(1, Math.min(12, customDate.month));
+      if (customDate.day === null) {
+        return {
+          startIso: new Date(safeYear, safeMonth - 1, 1, 0, 0, 0, 0).toISOString(),
+          endIso: new Date(safeYear, safeMonth, 1, 0, 0, 0, 0).toISOString(),
+        };
+      }
+      const maxDay = getDaysInMonth(safeYear, safeMonth);
+      const safeDay = Math.max(1, Math.min(maxDay, customDate.day));
+      return {
+        startIso: new Date(safeYear, safeMonth - 1, safeDay, 0, 0, 0, 0).toISOString(),
+        endIso: new Date(safeYear, safeMonth - 1, safeDay + 1, 0, 0, 0, 0).toISOString(),
+      };
+    }
+    case 'total':
+    default:
+      return { startIso: null, endIso: null };
+  }
+}
+
+export function isTimestampInRange(iso: string, range?: StatsTimeRange | null): boolean {
+  if (!range || (!range.startIso && !range.endIso)) return true;
+  const ts = parseTimestampMs(iso);
+  if (ts === null) return false;
+  if (range.startIso) {
+    const startMs = parseTimestampMs(range.startIso);
+    if (startMs !== null && ts < startMs) return false;
+  }
+  if (range.endIso) {
+    const endMs = parseTimestampMs(range.endIso);
+    if (endMs !== null && ts >= endMs) return false;
+  }
+  return true;
 }
 
 export function getStatsPeriodBoundaries(now: Date = new Date()): StatsPeriodBoundaries {

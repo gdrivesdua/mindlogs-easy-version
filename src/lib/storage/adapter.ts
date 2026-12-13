@@ -26,6 +26,8 @@ import { normalizeArticleVisibility } from '../articleVisibility';
 import {
   computePeriodViewStatsFromLogs,
   getStatsPeriodBoundaries,
+  isTimestampInRange,
+  type StatsTimeRange,
 } from '../statsAggregates';
 
 const LOCAL_NOTES_KEY = 'mindlog_local_notes_v2';
@@ -892,13 +894,13 @@ export class StorageAdapter {
         botName,
         viewedAt: new Date().toISOString(),
       });
-      localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(logs.slice(0, 300)));
+      localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(logs.slice(0, 1000)));
     } catch {
       // ignore
     }
   }
 
-  async getStats(notes: Note[]): Promise<VaultStats> {
+  async getStats(notes: Note[], detailRange?: StatsTimeRange): Promise<VaultStats> {
     const boundaries = getStatsPeriodBoundaries();
 
     if (this.isD1Configured && this.d1Token) {
@@ -908,6 +910,9 @@ export class StorageAdapter {
         last15Start: boundaries.last15DaysStartIso,
         monthStart: boundaries.thisMonthStartIso,
       });
+      if (detailRange?.startIso) params.set('detailStart', detailRange.startIso);
+      if (detailRange?.endIso) params.set('detailEnd', detailRange.endIso);
+
       const res = await fetch(`${this.config.d1.workerUrl}/api/stats?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${this.d1Token}`,
@@ -915,16 +920,21 @@ export class StorageAdapter {
       });
       if (res.ok) {
         const data = (await res.json()) as VaultStats;
-        if (!data.periods) {
+        const periods = data.periods ?? (() => {
           const fallbackPeriods = computePeriodViewStatsFromLogs(data.recentLogs || [], boundaries);
           fallbackPeriods.total = {
             totalViews: Number(data.totalViews || 0),
             humanViews: Number(data.humanViews || 0),
             botViews: Number(data.botViews || 0),
           };
-          return { ...data, periods: fallbackPeriods };
-        }
-        return data;
+          return fallbackPeriods;
+        })();
+        const detailSummary = data.detailSummary ?? {
+          totalViews: Number(data.totalViews || 0),
+          humanViews: Number(data.humanViews || 0),
+          botViews: Number(data.botViews || 0),
+        };
+        return { ...data, periods, detailSummary };
       }
     }
 
@@ -947,6 +957,18 @@ export class StorageAdapter {
     for (const log of logs) {
       if (log.viewerType === 'bot') {
         botViews++;
+      } else {
+        humanViews++;
+      }
+    }
+
+    const detailLogs = logs.filter((log) => isTimestampInRange(log.viewedAt, detailRange));
+    let detailHumanViews = 0;
+    let detailBotViews = 0;
+
+    for (const log of detailLogs) {
+      if (log.viewerType === 'bot') {
+        detailBotViews++;
         const bName = log.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
         const prev = crawlerMap.get(bName);
         crawlerMap.set(bName, {
@@ -954,7 +976,7 @@ export class StorageAdapter {
           lastSeen: prev?.lastSeen && prev.lastSeen > log.viewedAt ? prev.lastSeen : log.viewedAt,
         });
       } else {
-        humanViews++;
+        detailHumanViews++;
       }
 
       const nStat = noteMap.get(log.slug) || { views: 0, botViews: 0, humanViews: 0 };
@@ -972,6 +994,11 @@ export class StorageAdapter {
       humanViews,
       botViews,
       periods,
+      detailSummary: {
+        totalViews: detailLogs.length,
+        humanViews: detailHumanViews,
+        botViews: detailBotViews,
+      },
       crawlers: Array.from(crawlerMap.entries())
         .map(([botName, v]) => ({ botName, ...v }))
         .sort((a, b) => b.count - a.count),
@@ -982,7 +1009,7 @@ export class StorageAdapter {
           ...v,
         }))
         .sort((a, b) => b.views - a.views)
-        .slice(0, 8),
+        .slice(0, 10),
       recentLogs: logs.slice(0, 20),
     };
   }

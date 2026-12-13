@@ -451,6 +451,7 @@ export interface VaultStats {
   humanViews: number;
   botViews: number;
   periods?: PeriodStatsSummary;
+  detailSummary?: PeriodViewBreakdown;
   crawlers: CrawlerBreakdown[];
   topNotes: TopNoteStat[];
   recentLogs: Array<{
