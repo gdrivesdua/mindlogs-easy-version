@@ -51,6 +51,22 @@ CREATE INDEX IF NOT EXISTS idx_views_slug ON page_views(slug);
 CREATE INDEX IF NOT EXISTS idx_views_type_bot ON page_views(viewer_type, bot_name);
 CREATE INDEX IF NOT EXISTS idx_views_time ON page_views(viewed_at DESC);
 
+-- Gudang arsip harian statistik (>30 hari) agar kuota & rows read D1 tetap ringan
+CREATE TABLE IF NOT EXISTS page_views_daily_archive (
+  day_date TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  viewer_type TEXT NOT NULL CHECK (viewer_type IN ('human', 'bot')),
+  bot_name TEXT NOT NULL DEFAULT '',
+  sample_user_agent TEXT NOT NULL DEFAULT '',
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  last_seen_at TEXT NOT NULL,
+  archived_at TEXT NOT NULL,
+  PRIMARY KEY (day_date, slug, viewer_type, bot_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_archive_day ON page_views_daily_archive(day_date DESC);
+CREATE INDEX IF NOT EXISTS idx_archive_slug ON page_views_daily_archive(slug, day_date DESC);
+
 -- Tabel pembatasan laju autentikasi (anti brute-force Editor Room)
 CREATE TABLE IF NOT EXISTS auth_rate_limits (
   ip_hash TEXT PRIMARY KEY,

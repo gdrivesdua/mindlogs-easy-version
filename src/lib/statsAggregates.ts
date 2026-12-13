@@ -25,6 +25,8 @@ export interface CustomDateFilter {
 export interface StatsTimeRange {
   startIso: string | null;
   endIso: string | null;
+  archiveStartDay?: string | null;
+  archiveEndDay?: string | null;
 }
 
 export interface StatsPeriodBoundaries {
@@ -62,6 +64,13 @@ function parseTimestampMs(raw?: string | null): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+function formatLocalYmd(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function getDaysInMonth(year: number, month1To12: number): number {
   return new Date(year, month1To12, 0).getDate();
 }
@@ -77,49 +86,79 @@ export function resolveDetailTimeRange(
   const nowMs = now.getTime();
 
   switch (tempo) {
-    case '1h':
-      return { startIso: new Date(nowMs - 1 * 3600 * 1000).toISOString(), endIso: null };
-    case '3h':
-      return { startIso: new Date(nowMs - 3 * 3600 * 1000).toISOString(), endIso: null };
-    case '6h':
-      return { startIso: new Date(nowMs - 6 * 3600 * 1000).toISOString(), endIso: null };
-    case '12h':
-      return { startIso: new Date(nowMs - 12 * 3600 * 1000).toISOString(), endIso: null };
-    case 'today':
-      return { startIso: new Date(y, m, d, 0, 0, 0, 0).toISOString(), endIso: null };
-    case '3d':
-      return { startIso: new Date(y, m, d - 2, 0, 0, 0, 0).toISOString(), endIso: null };
-    case '7d':
-      return { startIso: new Date(y, m, d - 6, 0, 0, 0, 0).toISOString(), endIso: null };
-    case '15d':
-      return { startIso: new Date(y, m, d - 14, 0, 0, 0, 0).toISOString(), endIso: null };
-    case 'month':
-      return { startIso: new Date(y, m, 1, 0, 0, 0, 0).toISOString(), endIso: null };
+    case '1h': {
+      const start = new Date(nowMs - 1 * 3600 * 1000);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '3h': {
+      const start = new Date(nowMs - 3 * 3600 * 1000);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '6h': {
+      const start = new Date(nowMs - 6 * 3600 * 1000);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '12h': {
+      const start = new Date(nowMs - 12 * 3600 * 1000);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case 'today': {
+      const start = new Date(y, m, d, 0, 0, 0, 0);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '3d': {
+      const start = new Date(y, m, d - 2, 0, 0, 0, 0);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '7d': {
+      const start = new Date(y, m, d - 6, 0, 0, 0, 0);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case '15d': {
+      const start = new Date(y, m, d - 14, 0, 0, 0, 0);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
+    case 'month': {
+      const start = new Date(y, m, 1, 0, 0, 0, 0);
+      return { startIso: start.toISOString(), endIso: null, archiveStartDay: formatLocalYmd(start), archiveEndDay: null };
+    }
     case 'custom': {
       const safeYear = Number.isFinite(customDate.year) ? customDate.year : y;
       if (customDate.month === null) {
+        const start = new Date(safeYear, 0, 1, 0, 0, 0, 0);
+        const end = new Date(safeYear + 1, 0, 1, 0, 0, 0, 0);
         return {
-          startIso: new Date(safeYear, 0, 1, 0, 0, 0, 0).toISOString(),
-          endIso: new Date(safeYear + 1, 0, 1, 0, 0, 0, 0).toISOString(),
+          startIso: start.toISOString(),
+          endIso: end.toISOString(),
+          archiveStartDay: formatLocalYmd(start),
+          archiveEndDay: formatLocalYmd(end),
         };
       }
       const safeMonth = Math.max(1, Math.min(12, customDate.month));
       if (customDate.day === null) {
+        const start = new Date(safeYear, safeMonth - 1, 1, 0, 0, 0, 0);
+        const end = new Date(safeYear, safeMonth, 1, 0, 0, 0, 0);
         return {
-          startIso: new Date(safeYear, safeMonth - 1, 1, 0, 0, 0, 0).toISOString(),
-          endIso: new Date(safeYear, safeMonth, 1, 0, 0, 0, 0).toISOString(),
+          startIso: start.toISOString(),
+          endIso: end.toISOString(),
+          archiveStartDay: formatLocalYmd(start),
+          archiveEndDay: formatLocalYmd(end),
         };
       }
       const maxDay = getDaysInMonth(safeYear, safeMonth);
       const safeDay = Math.max(1, Math.min(maxDay, customDate.day));
+      const start = new Date(safeYear, safeMonth - 1, safeDay, 0, 0, 0, 0);
+      const end = new Date(safeYear, safeMonth - 1, safeDay + 1, 0, 0, 0, 0);
       return {
-        startIso: new Date(safeYear, safeMonth - 1, safeDay, 0, 0, 0, 0).toISOString(),
-        endIso: new Date(safeYear, safeMonth - 1, safeDay + 1, 0, 0, 0, 0).toISOString(),
+        startIso: start.toISOString(),
+        endIso: end.toISOString(),
+        archiveStartDay: formatLocalYmd(start),
+        archiveEndDay: formatLocalYmd(end),
       };
     }
     case 'total':
     default:
-      return { startIso: null, endIso: null };
+      return { startIso: null, endIso: null, archiveStartDay: null, archiveEndDay: null };
   }
 }
 
@@ -135,6 +174,16 @@ export function isTimestampInRange(iso: string, range?: StatsTimeRange | null): 
     const endMs = parseTimestampMs(range.endIso);
     if (endMs !== null && ts >= endMs) return false;
   }
+  return true;
+}
+
+export function isDayInArchiveRange(dayDate: string, range?: StatsTimeRange | null): boolean {
+  if (!range) return true;
+  const startDay = range.archiveStartDay ?? null;
+  const endDay = range.archiveEndDay ?? null;
+  if (!startDay && !endDay) return true;
+  if (startDay && dayDate < startDay) return false;
+  if (endDay && dayDate >= endDay) return false;
   return true;
 }
 

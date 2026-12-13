@@ -12,7 +12,8 @@
  * ============================================================================
  */
 
-const WORKER_SCRIPT_VERSION = '2026-12-13.crawler-detection-v11';
+const WORKER_SCRIPT_VERSION = '2026-12-13.stats-archive-v12';
+const STATS_RETENTION_DAYS = 30;
 const TAG_INDEX_MIN_NOTES = 3;
 
 const MAX_IMAGE_BYTES = 550 * 1024; // Batas aman ukuran gambar Base64 di row D1 (~550 KB)
@@ -850,6 +851,224 @@ async function ensureSiteConfigTable(env) {
        updated_at TEXT NOT NULL
      )`
   ).run();
+}
+
+let hasEnsuredPageViewsArchiveTable = false;
+
+function getStatsArchiveCutoff(retentionDays = STATS_RETENTION_DAYS) {
+  const safeDays = Math.max(1, Math.floor(Number(retentionDays) || STATS_RETENTION_DAYS));
+  const rawCutoff = new Date(Date.now() - safeDays * 24 * 60 * 60 * 1000);
+  const utcMidnight = new Date(
+    Date.UTC(rawCutoff.getUTCFullYear(), rawCutoff.getUTCMonth(), rawCutoff.getUTCDate(), 0, 0, 0, 0)
+  );
+  const cutoffIso = utcMidnight.toISOString();
+  return {
+    retentionDays: safeDays,
+    cutoffIso,
+    cutoffDay: cutoffIso.slice(0, 10),
+  };
+}
+
+async function ensurePageViewsArchiveTable(env) {
+  if (hasEnsuredPageViewsArchiveTable) return;
+  await env.DB.prepare(
+    `CREATE TABLE IF NOT EXISTS page_views_daily_archive (
+       day_date TEXT NOT NULL,
+       slug TEXT NOT NULL,
+       viewer_type TEXT NOT NULL CHECK (viewer_type IN ('human', 'bot')),
+       bot_name TEXT NOT NULL DEFAULT '',
+       sample_user_agent TEXT NOT NULL DEFAULT '',
+       hit_count INTEGER NOT NULL DEFAULT 0,
+       last_seen_at TEXT NOT NULL,
+       archived_at TEXT NOT NULL,
+       PRIMARY KEY (day_date, slug, viewer_type, bot_name)
+     )`
+  ).run();
+  await env.DB.prepare(
+    'CREATE INDEX IF NOT EXISTS idx_archive_day ON page_views_daily_archive(day_date DESC)'
+  ).run();
+  await env.DB.prepare(
+    'CREATE INDEX IF NOT EXISTS idx_archive_slug ON page_views_daily_archive(slug, day_date DESC)'
+  ).run();
+  hasEnsuredPageViewsArchiveTable = true;
+}
+
+async function archiveOldPageViews(env, retentionDays = STATS_RETENTION_DAYS, options = {}) {
+  await ensurePageViewsArchiveTable(env);
+  const maxBatches = Math.max(1, Math.min(30, Number(options.maxBatches || 4)));
+  const batchLimit = 250;
+  const { cutoffIso } = getStatsArchiveCutoff(retentionDays);
+
+  let archivedRawRows = 0;
+  let batchesRun = 0;
+
+  for (let pass = 0; pass < maxBatches; pass++) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, substr(viewed_at, 1, 10) AS dayDate, slug,
+              viewer_type AS viewerType, COALESCE(bot_name, '') AS botName,
+              COALESCE(user_agent, '') AS userAgent, viewed_at AS viewedAt
+       FROM page_views
+       WHERE viewed_at < ?1
+       ORDER BY id ASC
+       LIMIT ?2`
+    )
+      .bind(cutoffIso, batchLimit)
+      .all();
+
+    const rows = results || [];
+    if (rows.length === 0) break;
+
+    const bucketMap = new Map();
+    const idsToDelete = [];
+    const archivedAt = new Date().toISOString();
+
+    for (const row of rows) {
+      const id = Number(row.id);
+      if (!Number.isFinite(id)) continue;
+      idsToDelete.push(id);
+
+      const dayDate = String(row.dayDate || row.viewedAt || '').slice(0, 10) || cutoffIso.slice(0, 10);
+      const slug = String(row.slug || '').trim() || 'unknown';
+      const viewerType = row.viewerType === 'bot' ? 'bot' : 'human';
+      const rawUa = String(row.userAgent || '').trim().slice(0, 300);
+      let resolvedBotName = '';
+      if (viewerType === 'bot') {
+        const rawBotName = String(row.botName || '').trim();
+        const shouldReclassify =
+          Boolean(rawUa) &&
+          (!rawBotName ||
+            rawBotName === 'CrawlerLainnya' ||
+            rawBotName === 'OtherCrawler' ||
+            rawBotName === 'SocialPreviewBot');
+        resolvedBotName =
+          (shouldReclassify ? detectBot(rawUa).botName : null) || rawBotName || 'CrawlerLainnya';
+      }
+
+      const key = `${dayDate}\0${slug}\0${viewerType}\0${resolvedBotName}`;
+      const rowViewedAt = String(row.viewedAt || `${dayDate}T00:00:00.000Z`);
+      const prev = bucketMap.get(key);
+      if (!prev) {
+        bucketMap.set(key, {
+          dayDate,
+          slug,
+          viewerType,
+          botName: resolvedBotName,
+          sampleUserAgent: rawUa,
+          hitCount: 1,
+          lastSeenAt: rowViewedAt,
+        });
+      } else {
+        prev.hitCount += 1;
+        if (rowViewedAt >= prev.lastSeenAt) {
+          prev.lastSeenAt = rowViewedAt;
+          if (rawUa) prev.sampleUserAgent = rawUa;
+        } else if (!prev.sampleUserAgent && rawUa) {
+          prev.sampleUserAgent = rawUa;
+        }
+      }
+    }
+
+    if (idsToDelete.length === 0) break;
+
+    const statements = [];
+    for (const b of bucketMap.values()) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO page_views_daily_archive
+             (day_date, slug, viewer_type, bot_name, sample_user_agent, hit_count, last_seen_at, archived_at)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+           ON CONFLICT(day_date, slug, viewer_type, bot_name) DO UPDATE SET
+             hit_count = page_views_daily_archive.hit_count + excluded.hit_count,
+             last_seen_at = CASE
+               WHEN excluded.last_seen_at > page_views_daily_archive.last_seen_at THEN excluded.last_seen_at
+               ELSE page_views_daily_archive.last_seen_at
+             END,
+             sample_user_agent = CASE
+               WHEN excluded.sample_user_agent != '' AND excluded.last_seen_at >= page_views_daily_archive.last_seen_at THEN excluded.sample_user_agent
+               WHEN page_views_daily_archive.sample_user_agent = '' THEN excluded.sample_user_agent
+               ELSE page_views_daily_archive.sample_user_agent
+             END,
+             archived_at = excluded.archived_at`
+        ).bind(
+          b.dayDate,
+          b.slug,
+          b.viewerType,
+          b.botName,
+          b.sampleUserAgent,
+          b.hitCount,
+          b.lastSeenAt,
+          archivedAt
+        )
+      );
+    }
+
+    for (let i = 0; i < idsToDelete.length; i += 80) {
+      const chunk = idsToDelete.slice(i, i + 80);
+      const placeholders = chunk.map((_, idx) => `?${idx + 1}`).join(', ');
+      statements.push(
+        env.DB.prepare(`DELETE FROM page_views WHERE id IN (${placeholders})`).bind(...chunk)
+      );
+    }
+
+    await env.DB.batch(statements);
+    archivedRawRows += idsToDelete.length;
+    batchesRun += 1;
+
+    if (rows.length < batchLimit) break;
+  }
+
+  const remainingRow = await env.DB.prepare(
+    'SELECT COUNT(*) AS cnt FROM page_views WHERE viewed_at < ?1'
+  )
+    .bind(cutoffIso)
+    .first();
+
+  return {
+    ok: true,
+    archivedRawRows,
+    batchesRun,
+    remainingPendingRows: Number(remainingRow?.cnt || 0),
+  };
+}
+
+async function getStatsArchiveSummary(env, retentionDays = STATS_RETENTION_DAYS) {
+  await ensurePageViewsArchiveTable(env);
+  const { cutoffIso } = getStatsArchiveCutoff(retentionDays);
+
+  const liveCounts = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS liveRowCount,
+       SUM(CASE WHEN viewed_at < ?1 THEN 1 ELSE 0 END) AS pendingArchiveRowCount
+     FROM page_views`
+  )
+    .bind(cutoffIso)
+    .first();
+
+  const archiveCounts = await env.DB.prepare(
+    `SELECT
+       COUNT(*) AS archivedRowCount,
+       COALESCE(SUM(hit_count), 0) AS archivedTotalViews,
+       COALESCE(SUM(CASE WHEN viewer_type = 'human' THEN hit_count ELSE 0 END), 0) AS archivedHumanViews,
+       COALESCE(SUM(CASE WHEN viewer_type = 'bot' THEN hit_count ELSE 0 END), 0) AS archivedBotViews,
+       MIN(day_date) AS oldestArchivedDay,
+       MAX(day_date) AS newestArchivedDay,
+       MAX(archived_at) AS lastArchivedAt
+     FROM page_views_daily_archive`
+  ).first();
+
+  return {
+    retentionDays,
+    cutoffIso,
+    liveRowCount: Number(liveCounts?.liveRowCount || 0),
+    pendingArchiveRowCount: Number(liveCounts?.pendingArchiveRowCount || 0),
+    archivedRowCount: Number(archiveCounts?.archivedRowCount || 0),
+    archivedTotalViews: Number(archiveCounts?.archivedTotalViews || 0),
+    archivedHumanViews: Number(archiveCounts?.archivedHumanViews || 0),
+    archivedBotViews: Number(archiveCounts?.archivedBotViews || 0),
+    oldestArchivedDay: archiveCounts?.oldestArchivedDay ? String(archiveCounts.oldestArchivedDay) : null,
+    newestArchivedDay: archiveCounts?.newestArchivedDay ? String(archiveCounts.newestArchivedDay) : null,
+    lastArchivedAt: archiveCounts?.lastArchivedAt ? String(archiveCounts.lastArchivedAt) : null,
+  };
 }
 
 let hasEnsuredCommentsTable = false;
@@ -3118,11 +3337,22 @@ export default {
       return jsonResponse({ ok: true }, 200, request, env);
     }
 
-    // 10. Statistik Pengunjung & Crawler (Editor Room Only)
+    // 10. Statistik Pengunjung & Crawler + Gudang Arsip 30 Hari (Editor Room Only)
     if (path === '/api/stats' && request.method === 'GET') {
       const authCheck = await requireAdminAuth(request, env);
       if (!authCheck.ok) {
         return authCheck.response;
+      }
+
+      await ensurePageViewsArchiveTable(env);
+      const { cutoffIso } = getStatsArchiveCutoff(STATS_RETENTION_DAYS);
+      const hasPendingArchive = await env.DB.prepare(
+        'SELECT 1 AS hasOld FROM page_views WHERE viewed_at < ?1 LIMIT 1'
+      )
+        .bind(cutoffIso)
+        .first();
+      if (hasPendingArchive) {
+        await archiveOldPageViews(env, STATS_RETENTION_DAYS, { maxBatches: 5 }).catch(() => {});
       }
 
       const now = new Date();
@@ -3179,16 +3409,38 @@ export default {
         .bind(todayStartIso, last7StartIso, last15StartIso, monthStartIso)
         .first();
 
+      const archiveMonthDay = monthStartIso.slice(0, 10);
+      const archiveTotals = await env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(hit_count), 0) AS totalViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'human' THEN hit_count ELSE 0 END), 0) AS humanViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'bot' THEN hit_count ELSE 0 END), 0) AS botViews,
+           COALESCE(SUM(CASE WHEN day_date >= ?1 THEN hit_count ELSE 0 END), 0) AS monthTotalViews,
+           COALESCE(SUM(CASE WHEN day_date >= ?1 AND viewer_type = 'human' THEN hit_count ELSE 0 END), 0) AS monthHumanViews,
+           COALESCE(SUM(CASE WHEN day_date >= ?1 AND viewer_type = 'bot' THEN hit_count ELSE 0 END), 0) AS monthBotViews
+         FROM page_views_daily_archive`
+      )
+        .bind(archiveMonthDay)
+        .first();
+
       const parseOptionalIso = (paramName) => {
         const raw = url.searchParams.get(paramName);
         if (!raw) return null;
         const parsedMs = Date.parse(raw);
         return Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : null;
       };
+      const parseOptionalYmd = (paramName) => {
+        const raw = String(url.searchParams.get(paramName) || '').trim();
+        return /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : null;
+      };
       const detailStartIso = parseOptionalIso('detailStart');
       const detailEndIso = parseOptionalIso('detailEnd');
+      const archiveStartDay =
+        parseOptionalYmd('archiveStartDay') || (detailStartIso ? detailStartIso.slice(0, 10) : null);
+      const archiveEndDay =
+        parseOptionalYmd('archiveEndDay') || (detailEndIso ? detailEndIso.slice(0, 10) : null);
 
-      const detailTotals = await env.DB.prepare(
+      const liveDetailTotals = await env.DB.prepare(
         `SELECT
            COUNT(*) AS totalViews,
            SUM(CASE WHEN viewer_type = 'human' THEN 1 ELSE 0 END) AS humanViews,
@@ -3198,6 +3450,18 @@ export default {
            AND (?2 IS NULL OR viewed_at < ?2)`
       )
         .bind(detailStartIso, detailEndIso)
+        .first();
+
+      const archiveDetailTotals = await env.DB.prepare(
+        `SELECT
+           COALESCE(SUM(hit_count), 0) AS totalViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'human' THEN hit_count ELSE 0 END), 0) AS humanViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'bot' THEN hit_count ELSE 0 END), 0) AS botViews
+         FROM page_views_daily_archive
+         WHERE (?1 IS NULL OR day_date >= ?1)
+           AND (?2 IS NULL OR day_date < ?2)`
+      )
+        .bind(archiveStartDay, archiveEndDay)
         .first();
 
       const crawlersRes = await env.DB.prepare(
@@ -3212,40 +3476,57 @@ export default {
         .bind(detailStartIso, detailEndIso)
         .all();
 
-      const mergedCrawlersMap = new Map();
-      for (const row of crawlersRes.results || []) {
-        const rawBotName = String(row?.botName || '').trim();
-        const rawUa = String(row?.userAgent || '').trim();
-        const shouldReclassify =
-          Boolean(rawUa) &&
-          (!rawBotName ||
-            rawBotName === 'CrawlerLainnya' ||
-            rawBotName === 'OtherCrawler' ||
-            rawBotName === 'SocialPreviewBot');
-        const resolvedBotName =
-          (shouldReclassify ? detectBot(rawUa).botName : null) || rawBotName || 'CrawlerLainnya';
+      const archiveCrawlersRes = await env.DB.prepare(
+        `SELECT bot_name AS botName, sample_user_agent AS userAgent,
+                SUM(hit_count) AS count, MAX(last_seen_at) AS lastSeen
+         FROM page_views_daily_archive
+         WHERE viewer_type = 'bot'
+           AND (?1 IS NULL OR day_date >= ?1)
+           AND (?2 IS NULL OR day_date < ?2)
+         GROUP BY bot_name, sample_user_agent`
+      )
+        .bind(archiveStartDay, archiveEndDay)
+        .all();
 
-        const prev = mergedCrawlersMap.get(resolvedBotName);
-        const rowCount = Number(row?.count || 0);
-        const rowLastSeen = String(row?.lastSeen || '');
-        const nextLastSeen =
-          prev?.lastSeen && prev.lastSeen > rowLastSeen ? prev.lastSeen : rowLastSeen;
-        const nextSampleUa =
-          prev?.lastSeen && prev.lastSeen > rowLastSeen
-            ? prev.sampleUserAgent || rawUa
-            : rawUa || prev?.sampleUserAgent || '';
-        mergedCrawlersMap.set(resolvedBotName, {
-          botName: resolvedBotName,
-          count: (prev?.count || 0) + rowCount,
-          lastSeen: nextLastSeen,
-          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
-        });
-      }
+      const mergedCrawlersMap = new Map();
+      const mergeCrawlerRows = (rows) => {
+        for (const row of rows || []) {
+          const rawBotName = String(row?.botName || '').trim();
+          const rawUa = String(row?.userAgent || '').trim();
+          const shouldReclassify =
+            Boolean(rawUa) &&
+            (!rawBotName ||
+              rawBotName === 'CrawlerLainnya' ||
+              rawBotName === 'OtherCrawler' ||
+              rawBotName === 'SocialPreviewBot');
+          const resolvedBotName =
+            (shouldReclassify ? detectBot(rawUa).botName : null) || rawBotName || 'CrawlerLainnya';
+
+          const prev = mergedCrawlersMap.get(resolvedBotName);
+          const rowCount = Number(row?.count || 0);
+          const rowLastSeen = String(row?.lastSeen || '');
+          const nextLastSeen =
+            prev?.lastSeen && prev.lastSeen > rowLastSeen ? prev.lastSeen : rowLastSeen;
+          const nextSampleUa =
+            prev?.lastSeen && prev.lastSeen > rowLastSeen
+              ? prev.sampleUserAgent || rawUa
+              : rawUa || prev?.sampleUserAgent || '';
+          mergedCrawlersMap.set(resolvedBotName, {
+            botName: resolvedBotName,
+            count: (prev?.count || 0) + rowCount,
+            lastSeen: nextLastSeen,
+            ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
+          });
+        }
+      };
+      mergeCrawlerRows(crawlersRes.results);
+      mergeCrawlerRows(archiveCrawlersRes.results);
+
       const normalizedCrawlers = Array.from(mergedCrawlersMap.values()).sort(
         (a, b) => b.count - a.count
       );
 
-      const topNotesRes = await env.DB.prepare(
+      const liveTopNotesRes = await env.DB.prepare(
         `SELECT
            v.slug AS slug,
            COALESCE(n.title, v.slug) AS title,
@@ -3256,12 +3537,52 @@ export default {
          LEFT JOIN notes n ON n.slug = v.slug
          WHERE (?1 IS NULL OR v.viewed_at >= ?1)
            AND (?2 IS NULL OR v.viewed_at < ?2)
-         GROUP BY v.slug
-         ORDER BY views DESC
-         LIMIT 10`
+         GROUP BY v.slug`
       )
         .bind(detailStartIso, detailEndIso)
         .all();
+
+      const archiveTopNotesRes = await env.DB.prepare(
+        `SELECT
+           a.slug AS slug,
+           COALESCE(n.title, a.slug) AS title,
+           SUM(a.hit_count) AS views,
+           SUM(CASE WHEN a.viewer_type = 'human' THEN a.hit_count ELSE 0 END) AS humanViews,
+           SUM(CASE WHEN a.viewer_type = 'bot' THEN a.hit_count ELSE 0 END) AS botViews
+         FROM page_views_daily_archive a
+         LEFT JOIN notes n ON n.slug = a.slug
+         WHERE (?1 IS NULL OR a.day_date >= ?1)
+           AND (?2 IS NULL OR a.day_date < ?2)
+         GROUP BY a.slug`
+      )
+        .bind(archiveStartDay, archiveEndDay)
+        .all();
+
+      const mergedNotesMap = new Map();
+      for (const row of [...(liveTopNotesRes.results || []), ...(archiveTopNotesRes.results || [])]) {
+        const slug = String(row?.slug || '');
+        if (!slug) continue;
+        const prev = mergedNotesMap.get(slug);
+        if (!prev) {
+          mergedNotesMap.set(slug, {
+            slug,
+            title: String(row?.title || slug),
+            views: Number(row?.views || 0),
+            humanViews: Number(row?.humanViews || 0),
+            botViews: Number(row?.botViews || 0),
+          });
+        } else {
+          prev.views += Number(row?.views || 0);
+          prev.humanViews += Number(row?.humanViews || 0);
+          prev.botViews += Number(row?.botViews || 0);
+          if (prev.title === prev.slug && row?.title) {
+            prev.title = String(row.title);
+          }
+        }
+      }
+      const mergedTopNotes = Array.from(mergedNotesMap.values())
+        .sort((a, b) => b.views - a.views)
+        .slice(0, 10);
 
       const recentRes = await env.DB.prepare(
         `SELECT slug, viewer_type AS viewerType, bot_name AS botName, user_agent AS userAgent, viewed_at AS viewedAt
@@ -3290,9 +3611,18 @@ export default {
         };
       });
 
-      const totalViews = Number(totals?.totalViews || 0);
-      const humanViews = Number(totals?.humanViews || 0);
-      const botViews = Number(totals?.botViews || 0);
+      const archiveSummary = await getStatsArchiveSummary(env, STATS_RETENTION_DAYS);
+
+      const totalViews = Number(totals?.totalViews || 0) + Number(archiveTotals?.totalViews || 0);
+      const humanViews = Number(totals?.humanViews || 0) + Number(archiveTotals?.humanViews || 0);
+      const botViews = Number(totals?.botViews || 0) + Number(archiveTotals?.botViews || 0);
+
+      const monthTotalViews =
+        Number(totals?.monthTotalViews || 0) + Number(archiveTotals?.monthTotalViews || 0);
+      const monthHumanViews =
+        Number(totals?.monthHumanViews || 0) + Number(archiveTotals?.monthHumanViews || 0);
+      const monthBotViews =
+        Number(totals?.monthBotViews || 0) + Number(archiveTotals?.monthBotViews || 0);
 
       return jsonResponse(
         {
@@ -3318,23 +3648,178 @@ export default {
               botViews: Number(totals?.last15BotViews || 0),
             },
             thisMonth: {
-              totalViews: Number(totals?.monthTotalViews || 0),
-              humanViews: Number(totals?.monthHumanViews || 0),
-              botViews: Number(totals?.monthBotViews || 0),
+              totalViews: monthTotalViews,
+              humanViews: monthHumanViews,
+              botViews: monthBotViews,
             },
           },
           detailSummary: {
-            totalViews: Number(detailTotals?.totalViews || 0),
-            humanViews: Number(detailTotals?.humanViews || 0),
-            botViews: Number(detailTotals?.botViews || 0),
+            totalViews:
+              Number(liveDetailTotals?.totalViews || 0) +
+              Number(archiveDetailTotals?.totalViews || 0),
+            humanViews:
+              Number(liveDetailTotals?.humanViews || 0) +
+              Number(archiveDetailTotals?.humanViews || 0),
+            botViews:
+              Number(liveDetailTotals?.botViews || 0) +
+              Number(archiveDetailTotals?.botViews || 0),
           },
+          archiveSummary,
           crawlers: normalizedCrawlers,
-          topNotes: topNotesRes.results || [],
+          topNotes: mergedTopNotes,
           recentLogs: normalizedRecentLogs,
         },
         200,
         request,
         env
+      );
+    }
+
+    // 10b. Gudang Arsip Statistik (>30 Hari): Baca Ringkasan Bulanan & Rincian Harian
+    if (path === '/api/stats/archive' && request.method === 'GET') {
+      const authCheck = await requireAdminAuth(request, env);
+      if (!authCheck.ok) {
+        return authCheck.response;
+      }
+
+      await ensurePageViewsArchiveTable(env);
+
+      const monthFilter = String(url.searchParams.get('month') || '').trim();
+      const validMonth = /^\d{4}-\d{2}$/.test(monthFilter) ? monthFilter : '';
+      const viewerTypeFilter = String(url.searchParams.get('viewerType') || 'all').trim().toLowerCase();
+      const searchFilter = String(url.searchParams.get('search') || '').trim().toLowerCase();
+      const rawLimit = Number(url.searchParams.get('limit') || 50);
+      const isExport = url.searchParams.get('export') === '1';
+      const maxLimit = isExport ? 5000 : 200;
+      const limit = Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(maxLimit, Math.round(rawLimit)))
+        : 50;
+      const rawOffset = Number(url.searchParams.get('offset') || 0);
+      const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.round(rawOffset)) : 0;
+
+      const summary = await getStatsArchiveSummary(env, STATS_RETENTION_DAYS);
+
+      const monthlyRes = await env.DB.prepare(
+        `SELECT
+           substr(day_date, 1, 7) AS month,
+           COALESCE(SUM(hit_count), 0) AS totalViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'human' THEN hit_count ELSE 0 END), 0) AS humanViews,
+           COALESCE(SUM(CASE WHEN viewer_type = 'bot' THEN hit_count ELSE 0 END), 0) AS botViews,
+           COUNT(DISTINCT slug) AS uniqueArticles,
+           COUNT(DISTINCT CASE WHEN viewer_type = 'bot' AND bot_name != '' THEN bot_name END) AS uniqueBots,
+           COUNT(*) AS rowsCount
+         FROM page_views_daily_archive
+         GROUP BY substr(day_date, 1, 7)
+         ORDER BY month DESC`
+      ).all();
+
+      const whereClauses = [];
+      const binds = [];
+
+      if (validMonth) {
+        binds.push(`${validMonth}%`);
+        whereClauses.push(`a.day_date LIKE ?${binds.length}`);
+      }
+      if (viewerTypeFilter === 'human' || viewerTypeFilter === 'bot') {
+        binds.push(viewerTypeFilter);
+        whereClauses.push(`a.viewer_type = ?${binds.length}`);
+      }
+      if (searchFilter) {
+        const pattern = `%${searchFilter}%`;
+        binds.push(pattern, pattern, pattern, pattern);
+        const i1 = binds.length - 3;
+        const i2 = binds.length - 2;
+        const i3 = binds.length - 1;
+        const i4 = binds.length;
+        whereClauses.push(
+          `(LOWER(a.slug) LIKE ?${i1} OR LOWER(COALESCE(n.title, '')) LIKE ?${i2} OR LOWER(a.bot_name) LIKE ?${i3} OR LOWER(a.sample_user_agent) LIKE ?${i4})`
+        );
+      }
+
+      const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+      const countRow = await env.DB.prepare(
+        `SELECT COUNT(*) AS cnt
+         FROM page_views_daily_archive a
+         LEFT JOIN notes n ON n.slug = a.slug
+         ${whereSql}`
+      )
+        .bind(...binds)
+        .first();
+
+      const entryBinds = [...binds, limit, offset];
+      const limitIdx = binds.length + 1;
+      const offsetIdx = binds.length + 2;
+
+      const entriesRes = await env.DB.prepare(
+        `SELECT
+           a.day_date AS dayDate,
+           a.slug AS slug,
+           COALESCE(n.title, a.slug) AS title,
+           a.viewer_type AS viewerType,
+           a.bot_name AS botName,
+           a.sample_user_agent AS sampleUserAgent,
+           a.hit_count AS hitCount,
+           a.last_seen_at AS lastSeenAt
+         FROM page_views_daily_archive a
+         LEFT JOIN notes n ON n.slug = a.slug
+         ${whereSql}
+         ORDER BY a.day_date DESC, a.hit_count DESC, a.slug ASC
+         LIMIT ?${limitIdx} OFFSET ?${offsetIdx}`
+      )
+        .bind(...entryBinds)
+        .all();
+
+      return jsonResponse(
+        {
+          source: 'd1-live',
+          summary,
+          monthly: (monthlyRes.results || []).map((m) => ({
+            month: String(m.month || ''),
+            totalViews: Number(m.totalViews || 0),
+            humanViews: Number(m.humanViews || 0),
+            botViews: Number(m.botViews || 0),
+            uniqueArticles: Number(m.uniqueArticles || 0),
+            uniqueBots: Number(m.uniqueBots || 0),
+            rowsCount: Number(m.rowsCount || 0),
+          })),
+          entries: (entriesRes.results || []).map((e) => ({
+            dayDate: String(e.dayDate || ''),
+            slug: String(e.slug || ''),
+            title: String(e.title || e.slug || ''),
+            viewerType: e.viewerType === 'bot' ? 'bot' : 'human',
+            botName: String(e.botName || ''),
+            sampleUserAgent: String(e.sampleUserAgent || ''),
+            hitCount: Number(e.hitCount || 0),
+            lastSeenAt: String(e.lastSeenAt || ''),
+          })),
+          totalMatchingEntries: Number(countRow?.cnt || 0),
+        },
+        200,
+        request,
+        env,
+        { 'Cache-Control': 'no-store' }
+      );
+    }
+
+    // 10c. Jalankan Penggudangan Manual (>30 Hari) Sekarang (Editor Room Only)
+    if (path === '/api/stats/archive' && request.method === 'POST') {
+      const authCheck = await requireAdminAuth(request, env);
+      if (!authCheck.ok) {
+        return authCheck.response;
+      }
+
+      const result = await archiveOldPageViews(env, STATS_RETENTION_DAYS, { maxBatches: 25 });
+      const summary = await getStatsArchiveSummary(env, STATS_RETENTION_DAYS);
+
+      return jsonResponse(
+        {
+          ...result,
+          summary,
+        },
+        200,
+        request,
+        env,
+        { 'Cache-Control': 'no-store' }
       );
     }
 
@@ -4524,5 +5009,11 @@ export default {
     }
 
     return jsonResponse({ error: 'Endpoint tidak ditemukan.' }, 404, request, env);
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(
+      archiveOldPageViews(env, STATS_RETENTION_DAYS, { maxBatches: 25 }).catch(() => {})
+    );
   },
 };

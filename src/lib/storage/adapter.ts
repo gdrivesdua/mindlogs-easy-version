@@ -6,6 +6,11 @@ import type {
   CompressedImageResult,
   DevLogConfig,
   Note,
+  StatsArchiveEntry,
+  StatsArchiveMonthlySummary,
+  StatsArchiveResponse,
+  StatsArchiveRunResult,
+  StatsArchiveSummary,
   VaultStats,
 } from '../../types/note';
 import {
@@ -27,6 +32,7 @@ import {
   computePeriodViewStatsFromLogs,
   detectBotFromUserAgent,
   getStatsPeriodBoundaries,
+  isDayInArchiveRange,
   isTimestampInRange,
   type StatsTimeRange,
 } from '../statsAggregates';
@@ -34,7 +40,35 @@ import {
 const LOCAL_NOTES_KEY = 'mindlog_local_notes_v2';
 const LOCAL_IMAGES_KEY = 'devlog_local_images_v1';
 const LOCAL_STATS_KEY = 'devlog_local_stats_v1';
+const LOCAL_STATS_ARCHIVE_KEY = 'devlog_local_stats_archive_v1';
+const LOCAL_STATS_RETENTION_DAYS = 30;
 const PUBLIC_NOTES_CACHE_KEY = 'devlog_public_notes_cache_v1';
+
+interface LocalStatLog {
+  slug: string;
+  viewerType: 'human' | 'bot';
+  botName: string | null;
+  userAgent?: string;
+  viewedAt: string;
+}
+
+interface LocalArchivedStatBucket {
+  dayDate: string;
+  slug: string;
+  viewerType: 'human' | 'bot';
+  botName: string;
+  sampleUserAgent: string;
+  hitCount: number;
+  lastSeenAt: string;
+  archivedAt: string;
+}
+
+function getLocalArchiveCutoffIso(retentionDays = LOCAL_STATS_RETENTION_DAYS): string {
+  const raw = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
+  return new Date(
+    Date.UTC(raw.getUTCFullYear(), raw.getUTCMonth(), raw.getUTCDate(), 0, 0, 0, 0)
+  ).toISOString();
+}
 
 declare global {
   interface Window {
@@ -879,6 +913,163 @@ export class StorageAdapter {
     }
   }
 
+  private readLocalStatsLogs(): LocalStatLog[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_STATS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as LocalStatLog[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private readLocalStatsArchive(): LocalArchivedStatBucket[] {
+    try {
+      const raw = localStorage.getItem(LOCAL_STATS_ARCHIVE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as LocalArchivedStatBucket[]) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private compactLocalStatsArchive(retentionDays = LOCAL_STATS_RETENTION_DAYS): {
+    archivedRawRows: number;
+    liveLogs: LocalStatLog[];
+    archiveBuckets: LocalArchivedStatBucket[];
+    summary: StatsArchiveSummary;
+  } {
+    const cutoffIso = getLocalArchiveCutoffIso(retentionDays);
+    const logs = this.readLocalStatsLogs();
+    const archiveBuckets = this.readLocalStatsArchive();
+
+    const toArchive: LocalStatLog[] = [];
+    const remainingLive: LocalStatLog[] = [];
+    for (const log of logs) {
+      if (log.viewedAt && log.viewedAt < cutoffIso) {
+        toArchive.push(log);
+      } else {
+        remainingLive.push(log);
+      }
+    }
+
+    if (toArchive.length > 0) {
+      const map = new Map<string, LocalArchivedStatBucket>();
+      for (const b of archiveBuckets) {
+        const key = `${b.dayDate}\0${b.slug}\0${b.viewerType}\0${b.botName}`;
+        map.set(key, { ...b });
+      }
+      const archivedAt = new Date().toISOString();
+
+      for (const log of toArchive) {
+        const dayDate = String(log.viewedAt || '').slice(0, 10) || cutoffIso.slice(0, 10);
+        const slug = log.slug || 'unknown';
+        const viewerType = log.viewerType === 'bot' ? 'bot' : 'human';
+        const ua = String(log.userAgent || '').trim().slice(0, 300);
+        let botName = '';
+        if (viewerType === 'bot') {
+          const shouldReclassify =
+            Boolean(ua) &&
+            (!log.botName ||
+              log.botName === 'CrawlerLainnya' ||
+              log.botName === 'OtherCrawler' ||
+              log.botName === 'SocialPreviewBot');
+          botName =
+            (shouldReclassify ? detectBotFromUserAgent(ua).botName : null) ||
+            log.botName ||
+            'CrawlerLainnya';
+        }
+        const key = `${dayDate}\0${slug}\0${viewerType}\0${botName}`;
+        const prev = map.get(key);
+        if (!prev) {
+          map.set(key, {
+            dayDate,
+            slug,
+            viewerType,
+            botName,
+            sampleUserAgent: ua,
+            hitCount: 1,
+            lastSeenAt: log.viewedAt,
+            archivedAt,
+          });
+        } else {
+          prev.hitCount += 1;
+          prev.archivedAt = archivedAt;
+          if (log.viewedAt >= prev.lastSeenAt) {
+            prev.lastSeenAt = log.viewedAt;
+            if (ua) prev.sampleUserAgent = ua;
+          } else if (!prev.sampleUserAgent && ua) {
+            prev.sampleUserAgent = ua;
+          }
+        }
+      }
+
+      const nextArchive = Array.from(map.values()).sort((a, b) =>
+        b.dayDate.localeCompare(a.dayDate)
+      );
+      try {
+        localStorage.setItem(LOCAL_STATS_ARCHIVE_KEY, JSON.stringify(nextArchive));
+        localStorage.setItem(LOCAL_STATS_KEY, JSON.stringify(remainingLive));
+      } catch {
+        // ignore storage quota errors
+      }
+      return {
+        archivedRawRows: toArchive.length,
+        liveLogs: remainingLive,
+        archiveBuckets: nextArchive,
+        summary: this.buildLocalArchiveSummary(remainingLive, nextArchive, retentionDays, cutoffIso),
+      };
+    }
+
+    return {
+      archivedRawRows: 0,
+      liveLogs: logs,
+      archiveBuckets,
+      summary: this.buildLocalArchiveSummary(logs, archiveBuckets, retentionDays, cutoffIso),
+    };
+  }
+
+  private buildLocalArchiveSummary(
+    liveLogs: LocalStatLog[],
+    archiveBuckets: LocalArchivedStatBucket[],
+    retentionDays: number,
+    cutoffIso: string
+  ): StatsArchiveSummary {
+    let archivedTotalViews = 0;
+    let archivedHumanViews = 0;
+    let archivedBotViews = 0;
+    let oldestArchivedDay: string | null = null;
+    let newestArchivedDay: string | null = null;
+    let lastArchivedAt: string | null = null;
+
+    for (const b of archiveBuckets) {
+      archivedTotalViews += b.hitCount;
+      if (b.viewerType === 'bot') archivedBotViews += b.hitCount;
+      else archivedHumanViews += b.hitCount;
+      if (!oldestArchivedDay || b.dayDate < oldestArchivedDay) oldestArchivedDay = b.dayDate;
+      if (!newestArchivedDay || b.dayDate > newestArchivedDay) newestArchivedDay = b.dayDate;
+      if (!lastArchivedAt || b.archivedAt > lastArchivedAt) lastArchivedAt = b.archivedAt;
+    }
+
+    const pendingArchiveRowCount = liveLogs.filter(
+      (l) => l.viewedAt && l.viewedAt < cutoffIso
+    ).length;
+
+    return {
+      retentionDays,
+      cutoffIso,
+      liveRowCount: liveLogs.length,
+      pendingArchiveRowCount,
+      archivedRowCount: archiveBuckets.length,
+      archivedTotalViews,
+      archivedHumanViews,
+      archivedBotViews,
+      oldestArchivedDay,
+      newestArchivedDay,
+      lastArchivedAt,
+    };
+  }
+
   async getStats(notes: Note[], detailRange?: StatsTimeRange): Promise<VaultStats> {
     const boundaries = getStatsPeriodBoundaries();
 
@@ -891,6 +1082,8 @@ export class StorageAdapter {
       });
       if (detailRange?.startIso) params.set('detailStart', detailRange.startIso);
       if (detailRange?.endIso) params.set('detailEnd', detailRange.endIso);
+      if (detailRange?.archiveStartDay) params.set('archiveStartDay', detailRange.archiveStartDay);
+      if (detailRange?.archiveEndDay) params.set('archiveEndDay', detailRange.archiveEndDay);
 
       const res = await fetch(`${this.config.d1.workerUrl}/api/stats?${params.toString()}`, {
         headers: {
@@ -917,15 +1110,9 @@ export class StorageAdapter {
       }
     }
 
-    // Fallback stats lokal (Mode A / Preview)
-    const raw = localStorage.getItem(LOCAL_STATS_KEY);
-    const logs: Array<{
-      slug: string;
-      viewerType: 'human' | 'bot';
-      botName: string | null;
-      userAgent?: string;
-      viewedAt: string;
-    }> = raw ? JSON.parse(raw) : [];
+    // Fallback stats lokal (Mode A / Preview) dengan auto-rollup >30 hari
+    const { liveLogs: logs, archiveBuckets, summary: archiveSummary } =
+      this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
 
     const titleMap = new Map(notes.map((n) => [n.slug, n.title]));
     const crawlerMap = new Map<
@@ -938,14 +1125,27 @@ export class StorageAdapter {
     let botViews = 0;
 
     for (const log of logs) {
-      if (log.viewerType === 'bot') {
-        botViews++;
-      } else {
-        humanViews++;
+      if (log.viewerType === 'bot') botViews++;
+      else humanViews++;
+    }
+
+    const monthStartDay = boundaries.thisMonthStartIso.slice(0, 10);
+    let archiveMonthTotal = 0;
+    let archiveMonthHuman = 0;
+    let archiveMonthBot = 0;
+
+    for (const b of archiveBuckets) {
+      if (b.viewerType === 'bot') botViews += b.hitCount;
+      else humanViews += b.hitCount;
+      if (b.dayDate >= monthStartDay) {
+        archiveMonthTotal += b.hitCount;
+        if (b.viewerType === 'bot') archiveMonthBot += b.hitCount;
+        else archiveMonthHuman += b.hitCount;
       }
     }
 
     const detailLogs = logs.filter((log) => isTimestampInRange(log.viewedAt, detailRange));
+    const detailArchive = archiveBuckets.filter((b) => isDayInArchiveRange(b.dayDate, detailRange));
     let detailHumanViews = 0;
     let detailBotViews = 0;
 
@@ -985,19 +1185,57 @@ export class StorageAdapter {
       noteMap.set(log.slug, nStat);
     }
 
+    for (const b of detailArchive) {
+      if (b.viewerType === 'bot') {
+        detailBotViews += b.hitCount;
+        const bName = b.botName || (this.en ? 'OtherCrawler' : 'CrawlerLainnya');
+        const prev = crawlerMap.get(bName);
+        const nextLastSeen =
+          prev?.lastSeen && prev.lastSeen > b.lastSeenAt ? prev.lastSeen : b.lastSeenAt;
+        const nextSampleUa =
+          prev?.lastSeen && prev.lastSeen > b.lastSeenAt
+            ? prev.sampleUserAgent || b.sampleUserAgent
+            : b.sampleUserAgent || prev?.sampleUserAgent;
+        crawlerMap.set(bName, {
+          count: (prev?.count || 0) + b.hitCount,
+          lastSeen: nextLastSeen,
+          ...(nextSampleUa ? { sampleUserAgent: nextSampleUa } : {}),
+        });
+      } else {
+        detailHumanViews += b.hitCount;
+      }
+
+      const nStat = noteMap.get(b.slug) || { views: 0, botViews: 0, humanViews: 0 };
+      nStat.views += b.hitCount;
+      if (b.viewerType === 'bot') nStat.botViews += b.hitCount;
+      else nStat.humanViews += b.hitCount;
+      noteMap.set(b.slug, nStat);
+    }
+
     const periods = computePeriodViewStatsFromLogs(logs, boundaries);
+    periods.total = {
+      totalViews: humanViews + botViews,
+      humanViews,
+      botViews,
+    };
+    periods.thisMonth = {
+      totalViews: periods.thisMonth.totalViews + archiveMonthTotal,
+      humanViews: periods.thisMonth.humanViews + archiveMonthHuman,
+      botViews: periods.thisMonth.botViews + archiveMonthBot,
+    };
 
     return {
       source: 'local-session',
-      totalViews: logs.length,
+      totalViews: humanViews + botViews,
       humanViews,
       botViews,
       periods,
       detailSummary: {
-        totalViews: detailLogs.length,
+        totalViews: detailHumanViews + detailBotViews,
         humanViews: detailHumanViews,
         botViews: detailBotViews,
       },
+      archiveSummary,
       crawlers: Array.from(crawlerMap.entries())
         .map(([botName, v]) => ({ botName, ...v }))
         .sort((a, b) => b.count - a.count),
@@ -1010,6 +1248,174 @@ export class StorageAdapter {
         .sort((a, b) => b.views - a.views)
         .slice(0, 10),
       recentLogs: logs.slice(0, 20),
+    };
+  }
+
+  async getStatsArchive(
+    notes: Note[],
+    options?: {
+      month?: string;
+      viewerType?: 'all' | 'human' | 'bot';
+      search?: string;
+      limit?: number;
+      offset?: number;
+      exportAll?: boolean;
+    }
+  ): Promise<StatsArchiveResponse> {
+    if (this.isD1Configured && this.d1Token) {
+      const params = new URLSearchParams();
+      if (options?.month) params.set('month', options.month);
+      if (options?.viewerType && options.viewerType !== 'all') {
+        params.set('viewerType', options.viewerType);
+      }
+      if (options?.search) params.set('search', options.search);
+      if (options?.exportAll) {
+        params.set('export', '1');
+        params.set('limit', '5000');
+      } else {
+        if (options?.limit) params.set('limit', String(options.limit));
+        if (options?.offset) params.set('offset', String(options.offset));
+      }
+
+      const res = await fetch(
+        `${this.config.d1.workerUrl}/api/stats/archive?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${this.d1Token}`,
+          },
+        }
+      );
+      if (!res.ok) {
+        throw new Error(
+          this.en
+            ? 'Failed to load archived statistics from Cloudflare D1 (ensure Worker script is updated).'
+            : 'Gagal memuat gudang arsip statistik dari Cloudflare D1 (pastikan skrip Worker sudah diperbarui).'
+        );
+      }
+      return (await res.json()) as StatsArchiveResponse;
+    }
+
+    const { archiveBuckets, summary } = this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
+    const titleMap = new Map(notes.map((n) => [n.slug, n.title]));
+
+    const monthlyMap = new Map<
+      string,
+      {
+        totalViews: number;
+        humanViews: number;
+        botViews: number;
+        articles: Set<string>;
+        bots: Set<string>;
+        rowsCount: number;
+      }
+    >();
+
+    for (const b of archiveBuckets) {
+      const month = b.dayDate.slice(0, 7);
+      const prev = monthlyMap.get(month) || {
+        totalViews: 0,
+        humanViews: 0,
+        botViews: 0,
+        articles: new Set<string>(),
+        bots: new Set<string>(),
+        rowsCount: 0,
+      };
+      prev.totalViews += b.hitCount;
+      if (b.viewerType === 'bot') {
+        prev.botViews += b.hitCount;
+        if (b.botName) prev.bots.add(b.botName);
+      } else {
+        prev.humanViews += b.hitCount;
+      }
+      prev.articles.add(b.slug);
+      prev.rowsCount += 1;
+      monthlyMap.set(month, prev);
+    }
+
+    const monthly: StatsArchiveMonthlySummary[] = Array.from(monthlyMap.entries())
+      .map(([month, v]) => ({
+        month,
+        totalViews: v.totalViews,
+        humanViews: v.humanViews,
+        botViews: v.botViews,
+        uniqueArticles: v.articles.size,
+        uniqueBots: v.bots.size,
+        rowsCount: v.rowsCount,
+      }))
+      .sort((a, b) => b.month.localeCompare(a.month));
+
+    const search = String(options?.search || '').trim().toLowerCase();
+    const filtered = archiveBuckets
+      .map<StatsArchiveEntry>((b) => ({
+        dayDate: b.dayDate,
+        slug: b.slug,
+        title: titleMap.get(b.slug) || b.slug,
+        viewerType: b.viewerType,
+        botName: b.botName,
+        sampleUserAgent: b.sampleUserAgent,
+        hitCount: b.hitCount,
+        lastSeenAt: b.lastSeenAt,
+      }))
+      .filter((entry) => {
+        if (options?.month && !entry.dayDate.startsWith(options.month)) return false;
+        if (
+          options?.viewerType &&
+          options.viewerType !== 'all' &&
+          entry.viewerType !== options.viewerType
+        ) {
+          return false;
+        }
+        if (search) {
+          const hay =
+            `${entry.slug} ${entry.title} ${entry.botName} ${entry.sampleUserAgent}`.toLowerCase();
+          if (!hay.includes(search)) return false;
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          b.dayDate.localeCompare(a.dayDate) ||
+          b.hitCount - a.hitCount ||
+          a.slug.localeCompare(b.slug)
+      );
+
+    const offset = Math.max(0, options?.offset ?? 0);
+    const limit = options?.exportAll ? 5000 : Math.max(1, options?.limit ?? 50);
+
+    return {
+      source: 'local-session',
+      summary,
+      monthly,
+      entries: filtered.slice(offset, offset + limit),
+      totalMatchingEntries: filtered.length,
+    };
+  }
+
+  async runStatsArchive(): Promise<StatsArchiveRunResult> {
+    if (this.isD1Configured && this.d1Token) {
+      const res = await fetch(`${this.config.d1.workerUrl}/api/stats/archive`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.d1Token}`,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(
+          this.en
+            ? 'Failed to archive old statistics in Cloudflare D1.'
+            : 'Gagal menjalankan penggudangan arsip statistik di Cloudflare D1.'
+        );
+      }
+      return (await res.json()) as StatsArchiveRunResult;
+    }
+
+    const result = this.compactLocalStatsArchive(LOCAL_STATS_RETENTION_DAYS);
+    return {
+      ok: true,
+      archivedRawRows: result.archivedRawRows,
+      batchesRun: result.archivedRawRows > 0 ? 1 : 0,
+      remainingPendingRows: result.summary.pendingArchiveRowCount,
+      summary: result.summary,
     };
   }
 

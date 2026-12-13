@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Archive,
   BarChart3,
   BookOpen,
   Bot,
@@ -10,6 +11,7 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Database,
   Download,
   Edit3,
   FileCheck2,
@@ -112,6 +114,7 @@ import type {
   Note,
   NoteStatus,
   SiteLanguage,
+  StatsArchiveResponse,
   ThemeBackgroundMode,
   ThemePaletteId,
   VaultStats,
@@ -263,6 +266,16 @@ export function AdminDashboard({
   });
   const statsRequestIdRef = useRef(0);
   const [loadingStats, setLoadingStats] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [archiveData, setArchiveData] = useState<StatsArchiveResponse | null>(null);
+  const [loadingArchive, setLoadingArchive] = useState(false);
+  const [runningArchive, setRunningArchive] = useState(false);
+  const [exportingArchive, setExportingArchive] = useState(false);
+  const [archiveMonthFilter, setArchiveMonthFilter] = useState<string>('');
+  const [archiveViewerFilter, setArchiveViewerFilter] = useState<'all' | 'human' | 'bot'>('all');
+  const [archiveSearchQuery, setArchiveSearchQuery] = useState<string>('');
+  const [archivePage, setArchivePage] = useState<number>(1);
+  const archiveRequestIdRef = useRef(0);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -922,6 +935,159 @@ export function AdminDashboard({
       void loadStats(detailTimeRange);
     }
   }, [tab, detailTimeRange, loadStats]);
+
+  const ARCHIVE_PAGE_SIZE = 25;
+
+  const loadArchive = useCallback(async () => {
+    const reqId = ++archiveRequestIdRef.current;
+    setLoadingArchive(true);
+    try {
+      const data = await storage.getStatsArchive(notes, {
+        month: archiveMonthFilter || undefined,
+        viewerType: archiveViewerFilter,
+        search: archiveSearchQuery.trim() || undefined,
+        limit: ARCHIVE_PAGE_SIZE,
+        offset: (archivePage - 1) * ARCHIVE_PAGE_SIZE,
+      });
+      if (reqId === archiveRequestIdRef.current) {
+        setArchiveData(data);
+      }
+    } catch (err) {
+      if (reqId === archiveRequestIdRef.current) {
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : en
+            ? 'Failed to load archived statistics.'
+            : 'Gagal memuat data gudang arsip statistik.'
+        );
+      }
+    } finally {
+      if (reqId === archiveRequestIdRef.current) {
+        setLoadingArchive(false);
+      }
+    }
+  }, [storage, notes, archiveMonthFilter, archiveViewerFilter, archiveSearchQuery, archivePage, en]);
+
+  useEffect(() => {
+    if (tab === 'stats' && archiveOpen) {
+      void loadArchive();
+    }
+  }, [tab, archiveOpen, loadArchive]);
+
+  const handleRunManualArchive = async () => {
+    setRunningArchive(true);
+    setErrorMessage(null);
+    try {
+      const res = await storage.runStatsArchive();
+      setStatusMessage(
+        res.archivedRawRows > 0
+          ? en
+            ? `Archived ${res.archivedRawRows.toLocaleString()} raw logs (>30 days) into daily summary storage.`
+            : `${res.archivedRawRows.toLocaleString()} log mentah (>30 hari) berhasil diringkas ke gudang arsip harian.`
+          : en
+          ? 'No raw logs older than 30 days need archiving right now.'
+          : 'Tidak ada log mentah berumur >30 hari yang perlu digudangkan saat ini.'
+      );
+      await loadStats(detailTimeRange);
+      if (archiveOpen) {
+        await loadArchive();
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : en
+          ? 'Failed to archive old statistics.'
+          : 'Gagal menggudangkan statistik lama.'
+      );
+    } finally {
+      setRunningArchive(false);
+    }
+  };
+
+  const handleExportArchive = async (format: 'csv' | 'json') => {
+    setExportingArchive(true);
+    setErrorMessage(null);
+    try {
+      const full = await storage.getStatsArchive(notes, {
+        month: archiveMonthFilter || undefined,
+        viewerType: archiveViewerFilter,
+        search: archiveSearchQuery.trim() || undefined,
+        exportAll: true,
+      });
+
+      const suffix = archiveMonthFilter || 'all';
+      if (format === 'json') {
+        const blob = new Blob([JSON.stringify(full, null, 2)], {
+          type: 'application/json;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mindlog-stats-archive-${suffix}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } else {
+        const escapeCsv = (val: unknown) => {
+          const str = String(val ?? '');
+          return `"${str.replace(/"/g, '""')}"`;
+        };
+        const headers = [
+          'day_date',
+          'slug',
+          'title',
+          'viewer_type',
+          'bot_name',
+          'hit_count',
+          'last_seen_at',
+          'sample_user_agent',
+        ];
+        const lines = [
+          headers.join(','),
+          ...full.entries.map((row) =>
+            [
+              row.dayDate,
+              row.slug,
+              row.title,
+              row.viewerType,
+              row.botName || (row.viewerType === 'human' ? 'human' : ''),
+              row.hitCount,
+              row.lastSeenAt,
+              row.sampleUserAgent,
+            ]
+              .map(escapeCsv)
+              .join(',')
+          ),
+        ];
+        const blob = new Blob([`\uFEFF${lines.join('\n')}`], {
+          type: 'text/csv;charset=utf-8',
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `mindlog-stats-archive-${suffix}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      setStatusMessage(
+        en
+          ? `Exported ${full.entries.length.toLocaleString()} archived records as ${format.toUpperCase()}.`
+          : `Berhasil mengunduh ${full.entries.length.toLocaleString()} baris arsip statistik (${format.toUpperCase()}).`
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : en
+          ? 'Failed to export archive data.'
+          : 'Gagal mengekspor data arsip.'
+      );
+    } finally {
+      setExportingArchive(false);
+    }
+  };
 
   const publishedAggregates = useMemo(
     () => computePublishedArticleAggregates(notes, getStatsPeriodBoundaries()),
@@ -3992,6 +4158,411 @@ export function AdminDashboard({
                     )}
                   </section>
                 </div>
+
+                {/* Gudang Arsip Statistik (>30 Hari) */}
+                {(() => {
+                  const archSummary = archiveData?.summary ?? stats?.archiveSummary;
+                  const retentionDays = archSummary?.retentionDays ?? 30;
+                  const archivedTotalViews = archSummary?.archivedTotalViews ?? 0;
+                  const archivedRowCount = archSummary?.archivedRowCount ?? 0;
+                  const liveRowCount = archSummary?.liveRowCount ?? 0;
+                  const pendingArchiveRowCount = archSummary?.pendingArchiveRowCount ?? 0;
+                  const totalArchivePages = archiveData
+                    ? Math.max(1, Math.ceil(archiveData.totalMatchingEntries / ARCHIVE_PAGE_SIZE))
+                    : 1;
+
+                  const formatMonthHeading = (ym: string) => {
+                    const [yy, mm] = ym.split('-').map(Number);
+                    if (!yy || !mm) return ym;
+                    const monthLabel =
+                      monthNames.find((m) => m.value === mm)?.label || String(mm);
+                    return `${monthLabel} ${yy}`;
+                  };
+
+                  return (
+                    <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                            <Archive className="w-4 h-4 ml-accent-text shrink-0" />
+                            <span>
+                              {en
+                                ? `Statistics Warehouse (Auto-Rollup > ${retentionDays} Days)`
+                                : `Gudang Arsip Statistik (Otomatis > ${retentionDays} Hari)`}
+                            </span>
+                          </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {en
+                              ? 'Raw logs older than 30 days are automatically rolled up into compact daily summaries so D1 stays fast and under quota while keeping all historical numbers readable.'
+                              : 'Log mentah berumur >30 hari otomatis dipadatkan menjadi ringkasan harian agar D1 tetap ringan & hemat rows read, sementara seluruh angka historis tetap utuh dan mudah dibaca.'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleRunManualArchive()}
+                            disabled={runningArchive}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                          >
+                            <Database className={`w-3.5 h-3.5 ${runningArchive ? 'animate-pulse' : ''}`} />
+                            <span>
+                              {runningArchive
+                                ? en
+                                  ? 'Archiving...'
+                                  : 'Menggudangkan...'
+                                : en
+                                ? 'Archive Now (>30d)'
+                                : 'Gudangkan Sekarang (>30h)'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setArchiveOpen((prev) => !prev)}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                              archiveOpen
+                                ? 'ml-accent-bg shadow-2xs'
+                                : 'ml-accent-soft-bg hover:opacity-90'
+                            }`}
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            <span>
+                              {archiveOpen
+                                ? en
+                                  ? 'Hide Archive Explorer'
+                                  : 'Tutup Penjelajah Gudang'
+                                : en
+                                ? 'Browse Archived Data'
+                                : 'Buka Penjelajah Gudang'}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3">
+                          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {en ? 'Live Raw Rows (≤30d)' : 'Log Mentah Aktif (≤30h)'}
+                          </p>
+                          <p className="mt-1 text-base font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                            {liveRowCount.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3">
+                          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {en ? 'Compact Warehouse Rows' : 'Baris Ringkasan Gudang'}
+                          </p>
+                          <p className="mt-1 text-base font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                            {archivedRowCount.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3">
+                          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {en ? 'Archived Visits Preserved' : 'Total Kunjungan Terarsip'}
+                          </p>
+                          <p className="mt-1 text-base font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                            {archivedTotalViews.toLocaleString()}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3">
+                          <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {en ? 'Archive Date Span' : 'Rentang Tanggal Gudang'}
+                          </p>
+                          <p className="mt-1 text-xs font-semibold text-slate-900 dark:text-white tabular-nums truncate">
+                            {archSummary?.oldestArchivedDay && archSummary?.newestArchivedDay
+                              ? `${archSummary.oldestArchivedDay} — ${archSummary.newestArchivedDay}`
+                              : pendingArchiveRowCount > 0
+                              ? en
+                                ? `${pendingArchiveRowCount} ready to archive`
+                                : `${pendingArchiveRowCount} siap digudangkan`
+                              : en
+                              ? 'Waiting for >30d data'
+                              : 'Menunggu data >30 hari'}
+                          </p>
+                        </div>
+                      </div>
+
+                      {archiveOpen && (
+                        <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                          {/* Monthly Summary */}
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+                                {en
+                                  ? 'Monthly Warehouse Summary (Click a Month to Filter)'
+                                  : 'Ringkasan Bulanan di Gudang (Klik Bulan untuk Menyaring)'}
+                              </h4>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={exportingArchive || archivedRowCount === 0}
+                                  onClick={() => void handleExportArchive('csv')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>CSV (Excel)</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={exportingArchive || archivedRowCount === 0}
+                                  onClick={() => void handleExportArchive('json')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  <span>JSON</span>
+                                </button>
+                              </div>
+                            </div>
+
+                            {loadingArchive && !archiveData ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                {en ? 'Loading archive warehouse...' : 'Memuat isi gudang arsip...'}
+                              </p>
+                            ) : !archiveData || archiveData.monthly.length === 0 ? (
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                {en
+                                  ? 'No archived months yet. Data automatically enters this warehouse once logs pass 30 days.'
+                                  : 'Belum ada bulan yang masuk gudang arsip. Data otomatis masuk ke sini setelah berumur lebih dari 30 hari.'}
+                              </p>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                                      <th className="py-2 text-left">{en ? 'Month' : 'Bulan'}</th>
+                                      <th className="py-2 text-right">{en ? 'Total' : 'Total Hit'}</th>
+                                      <th className="py-2 text-right">{en ? 'Human' : 'Manusia'}</th>
+                                      <th className="py-2 text-right">Bot</th>
+                                      <th className="py-2 text-right">{en ? 'Articles' : 'Artikel'}</th>
+                                      <th className="py-2 text-right">{en ? 'Bots' : 'Jenis Bot'}</th>
+                                      <th className="py-2 text-right">{en ? 'Action' : 'Aksi'}</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                                    {archiveData.monthly.map((m) => {
+                                      const selected = archiveMonthFilter === m.month;
+                                      const [yy, mm] = m.month.split('-').map(Number);
+                                      return (
+                                        <tr
+                                          key={m.month}
+                                          className={
+                                            selected
+                                              ? 'bg-amber-50/70 dark:bg-amber-950/30'
+                                              : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                                          }
+                                        >
+                                          <td className="py-2 font-semibold text-slate-900 dark:text-slate-100">
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setArchiveMonthFilter(selected ? '' : m.month);
+                                                setArchivePage(1);
+                                              }}
+                                              className="text-left hover:underline"
+                                            >
+                                              {formatMonthHeading(m.month)}{' '}
+                                              <span className="text-[10px] font-mono text-slate-400">
+                                                ({m.month})
+                                              </span>
+                                            </button>
+                                          </td>
+                                          <td className="py-2 text-right font-semibold">
+                                            {m.totalViews.toLocaleString()}
+                                          </td>
+                                          <td className="py-2 text-right">{m.humanViews.toLocaleString()}</td>
+                                          <td className="py-2 text-right">{m.botViews.toLocaleString()}</td>
+                                          <td className="py-2 text-right">{m.uniqueArticles.toLocaleString()}</td>
+                                          <td className="py-2 text-right">{m.uniqueBots.toLocaleString()}</td>
+                                          <td className="py-2 text-right">
+                                            {yy && mm && (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setDetailTempo('custom');
+                                                  setCustomDateFilter({ year: yy, month: mm, day: null });
+                                                }}
+                                                className="text-[11px] font-semibold ml-accent-text hover:underline"
+                                              >
+                                                {en ? 'Open in Top Charts' : 'Tampilkan di Atas'}
+                                              </button>
+                                            )}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Filterable Daily Entries Explorer */}
+                          {archiveData && (archiveData.monthly.length > 0 || archiveData.entries.length > 0) && (
+                            <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                <div className="relative">
+                                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                  <input
+                                    type="text"
+                                    value={archiveSearchQuery}
+                                    onChange={(e) => {
+                                      setArchiveSearchQuery(e.target.value);
+                                      setArchivePage(1);
+                                    }}
+                                    placeholder={
+                                      en
+                                        ? 'Search title, slug, bot, or UA...'
+                                        : 'Cari judul, slug, nama bot, atau UA...'
+                                    }
+                                    className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                  />
+                                </div>
+
+                                <select
+                                  value={archiveMonthFilter}
+                                  onChange={(e) => {
+                                    setArchiveMonthFilter(e.target.value);
+                                    setArchivePage(1);
+                                  }}
+                                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="">
+                                    {en ? 'All Archived Months' : 'Semua Bulan Arsip'}
+                                  </option>
+                                  {archiveData.monthly.map((m) => (
+                                    <option key={m.month} value={m.month}>
+                                      {formatMonthHeading(m.month)} ({m.totalViews.toLocaleString()} hit)
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <select
+                                  value={archiveViewerFilter}
+                                  onChange={(e) => {
+                                    setArchiveViewerFilter(
+                                      e.target.value as 'all' | 'human' | 'bot'
+                                    );
+                                    setArchivePage(1);
+                                  }}
+                                  className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                                >
+                                  <option value="all">
+                                    {en ? 'All Visitors (Human & Bot)' : 'Semua Pengunjung (Manusia & Bot)'}
+                                  </option>
+                                  <option value="human">
+                                    {en ? 'Human Readers Only' : 'Pembaca Manusia Saja'}
+                                  </option>
+                                  <option value="bot">
+                                    {en ? 'Bots & Crawlers Only' : 'Bot & Crawler Saja'}
+                                  </option>
+                                </select>
+                              </div>
+
+                              {archiveData.entries.length === 0 ? (
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                  {en
+                                    ? 'No archived records match the current filters.'
+                                    : 'Tidak ada data arsip yang cocok dengan filter ini.'}
+                                </p>
+                              ) : (
+                                <div className="overflow-x-auto">
+                                  <table className="w-full text-xs">
+                                    <thead>
+                                      <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                                        <th className="py-2 text-left">{en ? 'Date' : 'Tanggal'}</th>
+                                        <th className="py-2 text-left">{en ? 'Article' : 'Artikel'}</th>
+                                        <th className="py-2 text-left">{en ? 'Visitor / Bot' : 'Pembaca / Bot'}</th>
+                                        <th className="py-2 text-right">{en ? 'Hits' : 'Hit'}</th>
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 tabular-nums">
+                                      {archiveData.entries.map((entry) => (
+                                        <tr
+                                          key={`${entry.dayDate}-${entry.slug}-${entry.viewerType}-${entry.botName}`}
+                                        >
+                                          <td className="py-2 whitespace-nowrap font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                            {entry.dayDate}
+                                          </td>
+                                          <td className="py-2 max-w-[240px]">
+                                            <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                                              {entry.title}
+                                            </div>
+                                            <div className="text-[10px] font-mono text-slate-400 truncate">
+                                              /{entry.slug}
+                                            </div>
+                                          </td>
+                                          <td className="py-2">
+                                            {entry.viewerType === 'bot' ? (
+                                              <div>
+                                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                                                  <Bot className="w-3 h-3" />
+                                                  <span>{entry.botName || 'CrawlerLainnya'}</span>
+                                                </span>
+                                                {entry.sampleUserAgent && (
+                                                  <div
+                                                    title={entry.sampleUserAgent}
+                                                    className="mt-0.5 text-[10px] font-mono text-slate-500 dark:text-slate-400 break-all line-clamp-1 max-w-[280px]"
+                                                  >
+                                                    {entry.sampleUserAgent}
+                                                  </div>
+                                                )}
+                                              </div>
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300">
+                                                <Users className="w-3 h-3" />
+                                                <span>{en ? 'Human' : 'Manusia'}</span>
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 text-right font-semibold text-slate-900 dark:text-white">
+                                            {entry.hitCount.toLocaleString()}
+                                          </td>
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              )}
+
+                              {archiveData.totalMatchingEntries > ARCHIVE_PAGE_SIZE && (
+                                <div className="flex items-center justify-between gap-2 pt-2 text-xs text-slate-500 dark:text-slate-400">
+                                  <span>
+                                    {en
+                                      ? `Page ${archivePage} of ${totalArchivePages} (${archiveData.totalMatchingEntries.toLocaleString()} records)`
+                                      : `Halaman ${archivePage} dari ${totalArchivePages} (${archiveData.totalMatchingEntries.toLocaleString()} baris)`}
+                                  </span>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={archivePage <= 1 || loadingArchive}
+                                      onClick={() => setArchivePage((p) => Math.max(1, p - 1))}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                                    >
+                                      <ChevronLeft className="w-3.5 h-3.5" />
+                                      <span>{en ? 'Prev' : 'Sebelumnya'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={archivePage >= totalArchivePages || loadingArchive}
+                                      onClick={() =>
+                                        setArchivePage((p) => Math.min(totalArchivePages, p + 1))
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-300 dark:border-slate-700 disabled:opacity-40"
+                                    >
+                                      <span>{en ? 'Next' : 'Berikutnya'}</span>
+                                      <ChevronRight className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })()}
               </div>
             );
           })()}

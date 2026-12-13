@@ -446,6 +446,57 @@ export interface PeriodStatsSummary {
   thisMonth: PeriodViewBreakdown;
 }
 
+export interface StatsArchiveSummary {
+  retentionDays: number;
+  cutoffIso: string;
+  liveRowCount: number;
+  pendingArchiveRowCount: number;
+  archivedRowCount: number;
+  archivedTotalViews: number;
+  archivedHumanViews: number;
+  archivedBotViews: number;
+  oldestArchivedDay: string | null;
+  newestArchivedDay: string | null;
+  lastArchivedAt: string | null;
+}
+
+export interface StatsArchiveMonthlySummary {
+  month: string;
+  totalViews: number;
+  humanViews: number;
+  botViews: number;
+  uniqueArticles: number;
+  uniqueBots: number;
+  rowsCount: number;
+}
+
+export interface StatsArchiveEntry {
+  dayDate: string;
+  slug: string;
+  title: string;
+  viewerType: 'human' | 'bot';
+  botName: string;
+  sampleUserAgent: string;
+  hitCount: number;
+  lastSeenAt: string;
+}
+
+export interface StatsArchiveResponse {
+  source: 'd1-live' | 'local-session';
+  summary: StatsArchiveSummary;
+  monthly: StatsArchiveMonthlySummary[];
+  entries: StatsArchiveEntry[];
+  totalMatchingEntries: number;
+}
+
+export interface StatsArchiveRunResult {
+  ok: boolean;
+  archivedRawRows: number;
+  batchesRun: number;
+  remainingPendingRows: number;
+  summary: StatsArchiveSummary;
+}
+
 export interface VaultStats {
   source: 'd1-live' | 'local-session';
   totalViews: number;
@@ -453,6 +504,7 @@ export interface VaultStats {
   botViews: number;
   periods?: PeriodStatsSummary;
   detailSummary?: PeriodViewBreakdown;
+  archiveSummary?: StatsArchiveSummary;
   crawlers: CrawlerBreakdown[];
   topNotes: TopNoteStat[];
   recentLogs: Array<{
