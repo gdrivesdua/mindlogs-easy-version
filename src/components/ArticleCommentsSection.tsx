@@ -25,6 +25,7 @@ interface TurnstileApi {
     params: {
       sitekey: string;
       theme?: 'light' | 'dark' | 'auto';
+      appearance?: 'always' | 'execute' | 'interaction-only';
       callback?: (token: string) => void;
       'expired-callback'?: () => void;
       'error-callback'?: () => void;
@@ -138,7 +139,6 @@ export function ArticleCommentsSection({
   const [content, setContent] = useState('');
   const [honeypotWebsite, setHoneypotWebsite] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
-  const [turnstileReady, setTurnstileReady] = useState(false);
   const [turnstileError, setTurnstileError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -233,10 +233,11 @@ export function ArticleCommentsSection({
     }
   };
 
-  // Lazy-load Cloudflare Turnstile hanya saat formulir dibuka pembaca (0ms dampak LCP/INP awal)
+  // Lazy-load Cloudflare Turnstile hanya saat wajib & terkonfigurasi di server
   const needsTurnstileWidget =
     composerOpen &&
     effectiveSettings.requireTurnstile &&
+    effectiveSettings.turnstileServerConfigured &&
     Boolean(effectiveSettings.turnstileSiteKey.trim());
 
   useEffect(() => {
@@ -254,7 +255,6 @@ export function ArticleCommentsSection({
 
     let cancelled = false;
     setTurnstileError('');
-    setTurnstileReady(false);
     setTurnstileToken('');
 
     loadTurnstileScriptOnce()
@@ -271,10 +271,10 @@ export function ArticleCommentsSection({
         const widgetId = window.turnstile.render(turnstileContainerRef.current, {
           sitekey: effectiveSettings.turnstileSiteKey,
           theme: isDark ? 'dark' : 'light',
+          appearance: 'interaction-only',
           callback: (tok: string) => {
             if (!cancelled) {
               setTurnstileToken(tok);
-              setTurnstileReady(true);
               setTurnstileError('');
             }
           },
@@ -286,21 +286,20 @@ export function ArticleCommentsSection({
               setTurnstileToken('');
               setTurnstileError(
                 en
-                  ? 'Security verification failed to load. Please refresh or retry.'
-                  : 'Verifikasi anti-bot gagal dimuat. Silakan coba ulang.'
+                  ? 'Verification could not be completed. Please try again.'
+                  : 'Verifikasi belum dapat diselesaikan. Silakan coba ulang.'
               );
             }
           },
         });
         turnstileWidgetIdRef.current = widgetId;
-        setTurnstileReady(true);
       })
       .catch(() => {
         if (!cancelled) {
           setTurnstileError(
             en
-              ? 'Could not load Cloudflare Turnstile script.'
-              : 'Gagal memuat skrip keamanan Cloudflare Turnstile.'
+              ? 'Verification failed to load. Please refresh and try again.'
+              : 'Gagal memuat verifikasi. Silakan muat ulang dan coba lagi.'
           );
         }
       });
@@ -360,32 +359,32 @@ export function ArticleCommentsSection({
     if (cleanAuthor.length < 2) {
       setSubmitError(
         en
-          ? 'Please enter a display name (at least 2 characters).'
-          : 'Masukkan nama tampilan minimal 2 karakter.'
+          ? 'Please enter your name (at least 2 characters).'
+          : 'Masukkan nama Anda minimal 2 karakter.'
       );
       return;
     }
     if (cleanBody.length < effectiveSettings.minChars) {
       setSubmitError(
         en
-          ? `Comment must be at least ${effectiveSettings.minChars} characters to add value to the discussion.`
-          : `Komentar minimal ${effectiveSettings.minChars} karakter agar diskusi bermanfaat bagi pembaca.`
+          ? 'Your comment is a bit too short. Please add a little more detail.'
+          : 'Komentar masih terlalu singkat. Mohon lengkapi tanggapan Anda.'
       );
       return;
     }
     if (wordCount < effectiveSettings.minWords) {
       setSubmitError(
         en
-          ? `Please write at least ${effectiveSettings.minWords} meaningful words.`
-          : `Tuliskan minimal ${effectiveSettings.minWords} kata yang relevan dengan topik artikel.`
+          ? 'Please write a clearer sentence so others can follow your comment.'
+          : 'Mohon tulis kalimat yang lebih jelas agar mudah dipahami.'
       );
       return;
     }
     if (needsTurnstileWidget && !turnstileToken) {
       setSubmitError(
         en
-          ? 'Please complete the human verification check before submitting.'
-          : 'Selesaikan verifikasi anti-bot Turnstile terlebih dahulu sebelum mengirim.'
+          ? 'Please wait a moment or complete the verification check first.'
+          : 'Mohon tunggu sebentar atau selesaikan verifikasi terlebih dahulu.'
       );
       return;
     }
@@ -485,8 +484,8 @@ export function ArticleCommentsSection({
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {en
-              ? 'Substantive technical questions and insights are reviewed to keep the article helpful for every reader.'
-              : 'Tulis pertanyaan teknis, pengalaman, atau catatan tambahan yang relevan dengan artikel ini.'}
+              ? 'Share a question, experience, or note related to this article.'
+              : 'Bagikan pertanyaan, pengalaman, atau tanggapan Anda tentang artikel ini.'}
           </p>
         </div>
 
@@ -580,7 +579,7 @@ export function ArticleCommentsSection({
                 maxLength={40}
                 value={authorName}
                 onChange={(e) => setAuthorName(e.target.value)}
-                placeholder={en ? 'Your name (2–40 chars)' : 'Nama Anda (2–40 karakter)'}
+                placeholder={en ? 'Your name' : 'Nama Anda'}
                 className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
               />
             </div>
@@ -601,16 +600,8 @@ export function ArticleCommentsSection({
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 {en ? 'Your Comment' : 'Isi Komentar'}
               </label>
-              <span
-                className={`text-[11px] tabular-nums ${
-                  charCount >= effectiveSettings.minChars &&
-                  wordCount >= effectiveSettings.minWords
-                    ? 'text-emerald-600 dark:text-emerald-400 font-medium'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {wordCount}/{effectiveSettings.minWords}+ {en ? 'words' : 'kata'} · {charCount}/
-                {effectiveSettings.maxChars} {en ? 'chars' : 'karakter'}
+              <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {charCount}/{effectiveSettings.maxChars}
               </span>
             </div>
             <textarea
@@ -621,8 +612,8 @@ export function ArticleCommentsSection({
               onChange={(e) => setContent(e.target.value)}
               placeholder={
                 en
-                  ? 'Share a specific question, experience, or insight (with normal sentences)...'
-                  : 'Tuliskan pertanyaan spesifik, pengalaman praktik, atau catatan teknis (dengan kalimat yang normal)...'
+                  ? 'Write your comment or question (with normal sentences)...'
+                  : 'Tulis komentar atau pertanyaan Anda (dengan kalimat yang normal)...'
               }
               className="w-full px-3.5 py-2.5 text-sm leading-relaxed rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
             />
@@ -630,14 +621,7 @@ export function ArticleCommentsSection({
 
           {needsTurnstileWidget && (
             <div className="space-y-1.5">
-              <div ref={turnstileContainerRef} className="min-h-[65px]" />
-              {!turnstileReady && !turnstileError && (
-                <p className="text-[11px] text-slate-500">
-                  {en
-                    ? 'Loading Cloudflare Turnstile verification...'
-                    : 'Memuat verifikasi keamanan Cloudflare Turnstile...'}
-                </p>
-              )}
+              <div ref={turnstileContainerRef} />
               {turnstileError && (
                 <p className="text-xs text-rose-600 dark:text-rose-400">{turnstileError}</p>
               )}
@@ -654,15 +638,15 @@ export function ArticleCommentsSection({
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {effectiveSettings.moderationMode === 'strict-pending'
                 ? en
-                  ? 'New comments appear after moderator review.'
-                  : 'Komentar baru akan tampil setelah ditinjau pengelola.'
+                  ? 'Comments appear after review.'
+                  : 'Komentar akan tampil setelah ditinjau.'
                 : en
-                ? 'Verified clean comments publish immediately.'
-                : 'Komentar yang lolos filter kualitas & keamanan langsung terbit.'}
+                ? 'Please write politely and stay on topic.'
+                : 'Mohon gunakan bahasa yang sopan dan relevan.'}
             </p>
             <button
               type="submit"
-              disabled={submitting || (needsTurnstileWidget && !turnstileToken)}
+              disabled={submitting}
               className="ml-cta-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold disabled:opacity-50"
             >
               <Send className="w-3.5 h-3.5" />
@@ -696,8 +680,8 @@ export function ArticleCommentsSection({
       ) : rootComments.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
           {en
-            ? 'No approved comments yet. Be the first to ask a thoughtful question or share an insight.'
-            : 'Belum ada komentar tampil pada artikel ini. Jadilah yang pertama membagikan pertanyaan atau pengalaman teknis Anda.'}
+            ? 'No comments yet. Be the first to share a question or thought.'
+            : 'Belum ada komentar pada artikel ini. Jadilah yang pertama berbagi pertanyaan atau tanggapan.'}
         </div>
       ) : (
         <div className="space-y-4">

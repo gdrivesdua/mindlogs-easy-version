@@ -42,19 +42,19 @@ export function ShareBar({ title, url, hookText, compact = false, language = 'id
 
   return (
     <section
-      aria-label={en ? 'Share this page' : 'Bagikan halaman ini'}
+      aria-label={en ? 'Share to your social media' : 'Bagikan ke medsos-mu'}
       className={
         compact
           ? 'pt-6 mt-8 border-t border-slate-200 dark:border-slate-800'
           : 'pt-6 border-t border-slate-200 dark:border-slate-800'
       }
     >
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
+        <div className="sm:text-right">
           <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-            {en ? 'Share this page' : 'Bagikan halaman ini'}
+            {en ? 'Share to your social media' : 'Bagikan ke medsos-mu'}
           </p>
-          {copiedSource ? (
+          {copiedSource && (
             <p className="text-[11px] text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 mt-0.5">
               <Check className="w-3 h-3 shrink-0" />
               <span>
@@ -66,12 +66,6 @@ export function ShareBar({ title, url, hookText, compact = false, language = 'id
                   ? 'Title, hook & link copied to clipboard.'
                   : 'Judul, hook & tautan disalin ke clipboard.'}
               </span>
-            </p>
-          ) : (
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {en
-                ? 'Send via WhatsApp, Telegram, X, LinkedIn, Instagram, Facebook, or copy caption'
-                : 'Kirim via WhatsApp, Telegram, X, LinkedIn, Instagram, Facebook, atau salin caption'}
             </p>
           )}
         </div>

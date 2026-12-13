@@ -2157,7 +2157,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
     return {
       ok: false,
       status: 422,
-      error: 'Komentar mengandung tag HTML, skrip, atau tautan terformat yang tidak diizinkan.',
+      error: 'Format komentar tidak didukung. Gunakan teks biasa saja.',
     };
   }
 
@@ -2168,7 +2168,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error: 'Demi menjaga kualitas diskusi dan keamanan SEO, tautan atau domain tidak diizinkan.',
+        error: 'Tautan atau alamat situs tidak dapat dikirim di kolom komentar.',
       };
     }
 
@@ -2198,7 +2198,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error: 'Komentar ditolak otomatis karena melanggar pedoman keamanan konten & AdSense.',
+        error: 'Komentar tidak dapat dikirim.',
       };
     }
   }
@@ -2209,7 +2209,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error: 'Komentar ditolak otomatis karena mengandung bahasa atau topik yang tidak diizinkan.',
+        error: 'Komentar tidak dapat dikirim.',
       };
     }
   }
@@ -2237,7 +2237,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
     return {
       ok: false,
       status: 400,
-      error: `Komentar terlalu singkat (${contentLen}/${commentsCfg.minChars} karakter minimal) agar diskusi bernilai bagi pembaca.`,
+      error: 'Komentar masih terlalu singkat. Mohon lengkapi tanggapan Anda.',
     };
   }
   if (contentLen > commentsCfg.maxChars) {
@@ -2257,7 +2257,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
     return {
       ok: false,
       status: 400,
-      error: `Tuliskan minimal ${commentsCfg.minWords} kata yang jelas dan relevan dengan topik artikel.`,
+      error: 'Mohon tulis kalimat yang lebih jelas agar mudah dipahami.',
     };
   }
 
@@ -2295,7 +2295,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error: 'Komentar terdeteksi mengulang kata yang sama dan belum menambah nilai diskusi.',
+        error: 'Mohon hindari pengulangan kata yang sama secara berlebihan.',
       };
     }
 
@@ -2304,7 +2304,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error: 'Komentar terdeteksi tidak membentuk kata yang terbaca.',
+        error: 'Mohon gunakan kalimat yang jelas dan terbaca.',
       };
     }
 
@@ -2319,8 +2319,7 @@ function scanFieldSecurityAndSeo(rawAuthorName, rawContent, commentsCfg) {
       return {
         ok: false,
         status: 422,
-        error:
-          'Komentar masih terlalu umum. Tambahkan pertanyaan spesifik, pengalaman, atau tanggapan teknis agar diskusi bernilai bagi pembaca.',
+        error: 'Komentar masih terlalu singkat atau umum. Silakan tulis tanggapan yang lebih jelas.',
       };
     }
   }
@@ -2369,7 +2368,7 @@ async function verifyCommentTurnstile(token, request, env, rawIp, site = {}) {
   if (!token) {
     return {
       ok: false,
-      error: 'Selesaikan verifikasi keamanan Turnstile terlebih dahulu.',
+      error: 'Selesaikan verifikasi terlebih dahulu.',
     };
   }
   try {
@@ -3742,21 +3741,23 @@ export default {
         });
       }
 
-      // Verifikasi Cloudflare Turnstile bila secret terpasang pada Worker
-      const turnstileToken = String(
-        body?.turnstileToken || request.headers.get('X-Turnstile-Token') || ''
-      ).trim();
-      const tsResult = await verifyCommentTurnstile(
-        turnstileToken,
-        request,
-        env,
-        rlCtx.rawIp,
-        site
-      );
-      if (!tsResult.ok) {
-        return jsonResponse({ error: tsResult.error }, 403, request, env, {
-          'Cache-Control': 'no-store',
-        });
+      // Verifikasi Cloudflare Turnstile bila diwajibkan dan secret terpasang pada Worker
+      if (commentsCfg.requireTurnstile !== false) {
+        const turnstileToken = String(
+          body?.turnstileToken || request.headers.get('X-Turnstile-Token') || ''
+        ).trim();
+        const tsResult = await verifyCommentTurnstile(
+          turnstileToken,
+          request,
+          env,
+          rlCtx.rawIp,
+          site
+        );
+        if (!tsResult.ok) {
+          return jsonResponse({ error: tsResult.error }, 403, request, env, {
+            'Cache-Control': 'no-store',
+          });
+        }
       }
 
       // Layer 4a: Rate limit D1 per ip_hash (cooldown 30 detik & batas per jam)
