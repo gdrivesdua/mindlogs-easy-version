@@ -1427,3 +1427,103 @@
     scroll-behavior: auto;
   }
 }
+
+/* ============================================================================
+ * Note Editor Auto Counter — Palette-Adaptive Living Metrics Bar
+ * ============================================================================ */
+.ml-counter-shell {
+  position: relative;
+  border-top: 1px solid color-mix(in srgb, var(--ml-accent) 24%, rgba(148, 163, 184, 0.24));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ml-accent) 6%, var(--ml-surface)) 0%,
+    color-mix(in srgb, var(--ml-logo-accent-2) 5%, var(--ml-surface)) 100%
+  );
+}
+
+.ml-counter-shell::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    var(--ml-logo-accent-1) 0%,
+    var(--ml-accent) 50%,
+    var(--ml-logo-accent-2) 100%
+  );
+  opacity: 0.75;
+}
+
+.ml-counter-card {
+  position: relative;
+  border: 1px solid color-mix(in srgb, var(--ml-accent) 18%, rgba(148, 163, 184, 0.26));
+  background: color-mix(in srgb, var(--ml-surface) 92%, var(--ml-accent-soft));
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    background-color 180ms ease;
+}
+
+.ml-counter-card:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--ml-accent) 55%, transparent);
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--ml-accent) 26%, transparent);
+}
+
+.ml-counter-card--alt {
+  border-color: color-mix(in srgb, var(--ml-logo-accent-2) 22%, rgba(148, 163, 184, 0.26));
+  background: color-mix(in srgb, var(--ml-surface) 92%, color-mix(in srgb, var(--ml-logo-accent-2) 10%, transparent));
+}
+
+.ml-counter-card--alt:hover {
+  border-color: color-mix(in srgb, var(--ml-logo-accent-2) 58%, transparent);
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--ml-logo-accent-2) 26%, transparent);
+}
+
+.ml-counter-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 0.45rem;
+  background-color: var(--ml-accent-soft);
+  color: var(--ml-accent-text);
+  border: 1px solid color-mix(in srgb, var(--ml-accent) 22%, transparent);
+  flex-shrink: 0;
+}
+
+.ml-counter-icon--alt {
+  background-color: color-mix(in srgb, var(--ml-logo-accent-2) 14%, transparent);
+  color: var(--ml-logo-accent-2);
+  border: 1px solid color-mix(in srgb, var(--ml-logo-accent-2) 26%, transparent);
+}
+
+.dark .ml-counter-icon--alt {
+  color: var(--ml-logo-accent-1);
+}
+
+.ml-counter-value {
+  color: var(--ml-accent-text);
+}
+
+.ml-counter-meter-track {
+  background-color: color-mix(in srgb, var(--ml-accent) 14%, rgba(148, 163, 184, 0.2));
+}
+
+.ml-counter-meter-fill {
+  background: linear-gradient(90deg, var(--ml-logo-accent-1) 0%, var(--ml-accent) 100%);
+}
+
+.ml-counter-meter-fill--alt {
+  background: linear-gradient(90deg, var(--ml-logo-accent-2) 0%, var(--ml-accent-hover) 100%);
+}
+
+.ml-counter-live-dot {
+  background-color: var(--ml-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ml-accent) 20%, transparent);
+}
+

@@ -1,13 +1,17 @@
 import {
   AlertTriangle,
+  AlignLeft,
   Bold,
   ClipboardPaste,
   Code2,
   Eye,
+  FileText,
   Heading2,
   ImagePlus,
   Italic,
   Lock,
+  Percent,
+  Pilcrow,
   Redo2,
   RotateCcw,
   Save,
@@ -15,9 +19,11 @@ import {
   Sparkles,
   Table,
   Trash2,
+  Type,
   Undo2,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { encryptSecretText } from '../lib/crypto';
@@ -57,6 +63,10 @@ import {
   normalizeArticleVisibility,
   resolveArticleVisibility,
 } from '../lib/articleVisibility';
+import {
+  SHORT_SENTENCE_MAX_WORDS,
+  computeEditorTextStats,
+} from '../lib/textStats';
 import type {
   CommentsConfig,
   CoverDisplayMode,
@@ -1126,6 +1136,11 @@ export function NoteEditor({
     [siteConfig, commentsConfig, tags]
   );
 
+  const editorTextStats = useMemo(
+    () => computeEditorTextStats(contentMd),
+    [contentMd]
+  );
+
   return (
     <form ref={formRef} onSubmit={handleSubmitNote} className="space-y-6 scroll-mt-20">
       {/* Header Bar */}
@@ -2038,6 +2053,243 @@ export function NoteEditor({
             )}
           </div>
         )}
+
+        {/* Auto Counter Bar (Paling Bawah Text Editor — Mengikuti Palet Aktif) */}
+        {(() => {
+          const shortPct =
+            editorTextStats.totalSentences > 0
+              ? Math.round((editorTextStats.shortSentences / editorTextStats.totalSentences) * 100)
+              : 0;
+          const longPct = editorTextStats.totalSentences > 0 ? 100 - shortPct : 0;
+          const avgWordsPerPara =
+            editorTextStats.paragraphs > 0
+              ? Math.round(editorTextStats.words / editorTextStats.paragraphs)
+              : 0;
+
+          return (
+            <div
+              aria-label={en ? 'Text Editor Auto Counter' : 'Auto Counter Text Editor'}
+              className="ml-counter-shell px-4 py-3 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums space-y-2.5"
+            >
+              {/* Micro Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2">
+                  <span
+                    className={`w-2 h-2 rounded-full ml-counter-live-dot ${
+                      editorTextStats.characters > 0 ? 'animate-pulse' : 'opacity-45'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-display font-bold uppercase tracking-wider text-[10px] ml-accent-text">
+                    {en ? 'Live Auto Counter' : 'Auto Counter Langsung'}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                  {editorTextStats.totalSentences > 0 ? (
+                    <span>
+                      {en
+                        ? `Sentence rhythm: ${shortPct}% short · ${longPct}% long`
+                        : `Ritme kalimat: ${shortPct}% pendek · ${longPct}% panjang`}
+                    </span>
+                  ) : (
+                    <span>
+                      {en
+                        ? 'Metrics update automatically as you type'
+                        : 'Statistik terhitung otomatis saat menulis'}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* 6 Palette-Adaptive Live Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-stretch">
+                {/* 1. Characters */}
+                <div
+                  title={
+                    en
+                      ? `${editorTextStats.characters} total characters (${editorTextStats.charactersNoSpaces} without spaces)`
+                      : `${editorTextStats.characters} total karakter (${editorTextStats.charactersNoSpaces} tanpa spasi)`
+                  }
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Type className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.characters.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Characters' : 'Karakter'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {editorTextStats.charactersNoSpaces.toLocaleString()}{' '}
+                      {en ? 'no space' : 'tanpa spasi'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 2. Words */}
+                <div
+                  title={en ? 'Total readable words' : 'Total kata terbaca'}
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <FileText className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                      {editorTextStats.words.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Words' : 'Kata'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      ~{calculateReadingTime(contentMd)} {en ? 'min read' : 'mnt baca'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 3. Long Sentences */}
+                <div
+                  title={
+                    en
+                      ? `Long sentences (more than ${SHORT_SENTENCE_MAX_WORDS} words)`
+                      : `Kalimat panjang (lebih dari ${SHORT_SENTENCE_MAX_WORDS} kata)`
+                  }
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                      {editorTextStats.longSentences.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {en ? 'Long Sent.' : 'Klm. Panjang'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        &gt;{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill--alt rounded-full transition-all duration-300"
+                        style={{ width: `${longPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Short Sentences */}
+                <div
+                  title={
+                    en
+                      ? `Short sentences (${SHORT_SENTENCE_MAX_WORDS} words or fewer)`
+                      : `Kalimat pendek (${SHORT_SENTENCE_MAX_WORDS} kata atau kurang)`
+                  }
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Zap className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.shortSentences.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        {en ? 'Short Sent.' : 'Klm. Pendek'}
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        ≤{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
+                        style={{ width: `${shortPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Paragraphs */}
+                <div
+                  title={en ? 'Total paragraphs' : 'Jumlah paragraf'}
+                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="ml-counter-icon">
+                      <Pilcrow className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                      {editorTextStats.paragraphs.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      {en ? 'Paragraphs' : 'Paragraf'}
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      {avgWordsPerPara > 0
+                        ? `~${avgWordsPerPara} ${en ? 'w/p' : 'k/prg'}`
+                        : en
+                        ? '0 w/p'
+                        : '0 k/prg'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* 6. a-zA-Z vs non a-zA-Z Ratio */}
+                <div
+                  title={
+                    en
+                      ? `ASCII letters a-zA-Z (${editorTextStats.alphaChars}) vs non a-zA-Z characters (${editorTextStats.nonAlphaChars})`
+                      : `Huruf a-zA-Z (${editorTextStats.alphaChars}) vs karakter non a-zA-Z (${editorTextStats.nonAlphaChars})`
+                  }
+                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="ml-counter-icon ml-counter-icon--alt">
+                      <Percent className="w-3.5 h-3.5" />
+                    </span>
+                    <span className="font-mono text-xs font-extrabold ml-counter-value whitespace-nowrap leading-none">
+                      {editorTextStats.alphaRatioLabel}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                        a-zA-Z : non
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                        {editorTextStats.alphaChars}:{editorTextStats.nonAlphaChars}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                      <div
+                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
+                        style={{ width: `${editorTextStats.alphaPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Modal Sisipkan Blok Gembok (AES-GCM) */}
