@@ -155,7 +155,7 @@ export const IMPORT_JSON_TEMPLATE = JSON.stringify(
       {
         title: 'catatan cepat arsitektur modular react dan typescript',
         contentMd:
-          'Artikel ini sengaja membiarkan slug, tags, ringkasan, tanggal, dan cover kosong untuk mendemonstrasikan **auto-fill** penuh oleh sistem impor Mind Log.\n\n*Prinsip Utama:*\n\nSetiap modul state harus memiliki batas tanggung jawab yang jelas agar mudah diuji secara terpisah tanpa menembak API jaringan.',
+          '## Batas Tanggung Jawab Modul\n\nArtikel ini sengaja membiarkan slug, tags, ringkasan, tanggal, dan cover kosong untuk mendemonstrasikan **auto-fill** penuh oleh sistem impor Mind Log, dengan subjudul isi dimulai dari H2.\n\n*Prinsip Utama:*\n\nSetiap modul state harus memiliki batas tanggung jawab yang jelas agar mudah diuji secara terpisah tanpa menembak API jaringan.',
       },
     ],
   },
@@ -181,7 +181,7 @@ export const IMPORT_JSON_TEMPLATE_EN = JSON.stringify(
       {
         title: 'quick notes on modular react and typescript architecture',
         contentMd:
-          'This article intentionally leaves slug, tags, summary, date, and cover empty to demonstrate Mind Log **full auto-enrichment** during batch import.\n\n*Key Principle:*\n\nEvery domain module should keep clear boundaries so business logic stays testable without network calls.',
+          '## Clear Module Boundaries\n\nThis article intentionally leaves slug, tags, summary, date, and cover empty to demonstrate Mind Log **full auto-enrichment** during batch import, starting body headings at H2.\n\n*Key Principle:*\n\nEvery domain module should keep clear boundaries so business logic stays testable without network calls.',
       },
     ],
   },
@@ -210,9 +210,13 @@ Pastikan seluruh konten Markdown pihak ketiga disanitasi sebelum dirender ke DOM
 
 ===ARTICLE===
 
-# Membangun Workflow Dokumentasi Tanpa Friksi
+---
+title: Membangun Workflow Dokumentasi Tanpa Friksi
+---
 
-Dokumen Markdown polos tanpa frontmatter pun bisa langsung diimpor. Judul otomatis diambil dari Heading H1 pertama, sedangkan slug, tag, ringkasan SEO, tanggal, dan cover bujur sangkar dibuat otomatis.
+## Menulis Cepat Dengan Metadata Minimal
+
+Cukup cantumkan \`title\` di blok frontmatter YAML, sedangkan slug, tag, ringkasan SEO, tanggal, dan cover bujur sangkar dapat diisi otomatis. Di dalam isi artikel, gunakan subjudul mulai dari H2 (\`##\`) dan H3 (\`###\`) tanpa membuat H1 di badan artikel.
 
 *Manfaat Utama:*
 
@@ -241,9 +245,13 @@ Ensure every user-supplied Markdown block is sanitized prior to rendering.
 
 ===ARTICLE===
 
-# Building a Frictionless Technical Writing Workflow
+---
+title: Building a Frictionless Technical Writing Workflow
+---
 
-Plain Markdown documents without frontmatter can also be imported directly. The importer extracts the first H1 heading as the title and automatically fills the slug, smart tags, SEO meta description, timestamp, and square cover.
+## Drafting Faster With Minimal Metadata
+
+Providing just \`title\` in YAML frontmatter lets the importer fill the slug, smart tags, SEO meta description, timestamp, and square cover automatically. Keep all body subheadings at H2 (\`##\`) and H3 (\`###\`) without adding an H1 in the article body.
 
 *Key Benefits:*
 

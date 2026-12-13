@@ -7,17 +7,19 @@ import {
   Download,
   Feather,
   FileText,
+  PenTool,
   RotateCcw,
   ShieldCheck,
   Sparkles,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   IMPORT_MARKDOWN_TEMPLATE,
   IMPORT_MARKDOWN_TEMPLATE_EN,
 } from '../lib/noteImporter';
-import type { SiteLanguage } from '../types/note';
+import type { Note, SiteLanguage } from '../types/note';
 
 interface PromptBuilderDraft {
   var_akibat: string;
@@ -37,11 +39,27 @@ interface PromptBuilderDraft {
   humanClearStance: boolean;
   humanTypoEnabled: boolean;
   humanTypoMaxPerArticle: number;
+  columnistBriefEnabled: boolean;
+  var_bidang: string;
+  var_target_reader1: string;
+  var_target_reader2: string;
+  var_topic: string;
+  var_A: string;
+  var_B: string;
+  var_berbagai_segi_vital: string;
+  columnistIncludeAntiCadence: boolean;
+  columnistIncludeStructure: boolean;
+  stage3DraftText: string;
+  stage3RuleDeepen: boolean;
+  stage3RuleRhythm: boolean;
+  stage3RuleCleanAi: boolean;
+  stage3RulePreserveFacts: boolean;
 }
 
 interface PromptBuilderPanelProps {
   onBack: () => void;
   onOpenImport: () => void;
+  notes?: Note[];
   language?: SiteLanguage;
   en: boolean;
 }
@@ -66,6 +84,21 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   humanClearStance: true,
   humanTypoEnabled: true,
   humanTypoMaxPerArticle: 2,
+  columnistBriefEnabled: true,
+  var_bidang: '',
+  var_target_reader1: '',
+  var_target_reader2: '',
+  var_topic: '',
+  var_A: '',
+  var_B: '',
+  var_berbagai_segi_vital: '',
+  columnistIncludeAntiCadence: true,
+  columnistIncludeStructure: true,
+  stage3DraftText: '',
+  stage3RuleDeepen: true,
+  stage3RuleRhythm: true,
+  stage3RuleCleanAi: true,
+  stage3RulePreserveFacts: true,
 };
 
 const QUICK_LANGUAGES = ['Bahasa Indonesia', 'English', 'Basa Jawa', 'Bahasa Melayu'];
@@ -127,6 +160,40 @@ function loadSavedDraft(): PromptBuilderDraft {
       humanTypoEnabled:
         typeof parsed.humanTypoEnabled === 'boolean' ? parsed.humanTypoEnabled : true,
       humanTypoMaxPerArticle: clampTypoMax(parsed.humanTypoMaxPerArticle),
+      columnistBriefEnabled:
+        typeof parsed.columnistBriefEnabled === 'boolean' ? parsed.columnistBriefEnabled : true,
+      var_bidang: typeof parsed.var_bidang === 'string' ? parsed.var_bidang : '',
+      var_target_reader1:
+        typeof parsed.var_target_reader1 === 'string' ? parsed.var_target_reader1 : '',
+      var_target_reader2:
+        typeof parsed.var_target_reader2 === 'string' ? parsed.var_target_reader2 : '',
+      var_topic: typeof parsed.var_topic === 'string' ? parsed.var_topic : '',
+      var_A: typeof parsed.var_A === 'string' ? parsed.var_A : '',
+      var_B: typeof parsed.var_B === 'string' ? parsed.var_B : '',
+      var_berbagai_segi_vital:
+        typeof parsed.var_berbagai_segi_vital === 'string'
+          ? parsed.var_berbagai_segi_vital
+          : '',
+      columnistIncludeAntiCadence:
+        typeof parsed.columnistIncludeAntiCadence === 'boolean'
+          ? parsed.columnistIncludeAntiCadence
+          : true,
+      columnistIncludeStructure:
+        typeof parsed.columnistIncludeStructure === 'boolean'
+          ? parsed.columnistIncludeStructure
+          : true,
+      stage3DraftText:
+        typeof parsed.stage3DraftText === 'string' ? parsed.stage3DraftText : '',
+      stage3RuleDeepen:
+        typeof parsed.stage3RuleDeepen === 'boolean' ? parsed.stage3RuleDeepen : true,
+      stage3RuleRhythm:
+        typeof parsed.stage3RuleRhythm === 'boolean' ? parsed.stage3RuleRhythm : true,
+      stage3RuleCleanAi:
+        typeof parsed.stage3RuleCleanAi === 'boolean' ? parsed.stage3RuleCleanAi : true,
+      stage3RulePreserveFacts:
+        typeof parsed.stage3RulePreserveFacts === 'boolean'
+          ? parsed.stage3RulePreserveFacts
+          : true,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -161,16 +228,20 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   onBack,
   onOpenImport,
+  notes = [],
   en,
 }) => {
   const [draft, setDraft] = useState<PromptBuilderDraft>(() => loadSavedDraft());
-  const [activeStep, setActiveStep] = useState<'all' | 1 | 2>('all');
-  const [copiedStage, setCopiedStage] = useState<1 | 2 | null>(null);
+  const [activeStep, setActiveStep] = useState<'all' | 1 | 2 | 3>('all');
+  const [copiedStage, setCopiedStage] = useState<1 | 2 | 3 | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [selectedNoteSlug, setSelectedNoteSlug] = useState<string>('');
 
   const stage1Ref = useRef<HTMLElement | null>(null);
   const stage2Ref = useRef<HTMLElement | null>(null);
+  const stage3Ref = useRef<HTMLElement | null>(null);
   const proposalStage2InputRef = useRef<HTMLTextAreaElement | null>(null);
+  const stage3TextInputRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -254,6 +325,60 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       lines.push('Tidak perlu bikin tag H1 di dalam isi artikel.');
     }
 
+    if (draft.columnistBriefEnabled) {
+      const bidang = draft.var_bidang.trim() || '[var_bidang]';
+      const bahasa = draft.var_bahasa.trim() || '[var_bahasa]';
+      const reader1 = draft.var_target_reader1.trim() || '[var_target_reader1]';
+      const reader2 = draft.var_target_reader2.trim() || '[var_target_reader2]';
+      const topic =
+        draft.var_topic.trim() ||
+        '[var_topic : masukkan topik, misal: memilih SMA umum vs. SMK strategis di era AI]';
+      const sideA = draft.var_A.trim() || '[var_A]';
+      const sideB = draft.var_B.trim() || '[var_B]';
+      const segiVital = draft.var_berbagai_segi_vital.trim() || '[var_berbagai_segi_vital]';
+
+      lines.push('');
+      lines.push(
+        `Tulis sebagai kolumnis bidang ${bidang} yang realistis, empatik, dan tajam—bukan motivator klise atau ensiklopedia kaku. Gunakan bahasa ${bahasa} yang luwes, jernih, dan membumi untuk ${reader1} serta pembaca ${reader2}.`
+      );
+      lines.push('');
+      lines.push('Konteks & Sudut Pandang:');
+      lines.push(`Bahas topik: ${topic}.`);
+      lines.push(
+        `Jangan beri jawaban hitam-putih yang simplistis. Tunjukkan paradoks dan trade-off nyata: kapan ${sideA} unggul, kapan ${sideB} lebih masuk akal, dan apa jebakan tersembunyi di masing-masing pilihan ${segiVital}`
+      );
+
+      if (draft.columnistIncludeAntiCadence) {
+        lines.push('');
+        lines.push('Aturan Gaya & Ritme (Anti-"AI Cadence"):');
+        lines.push(
+          '- Panjang target sekitar 900–1.100 kata agar setiap klaim punya penjelasan konkret, bukan sekadar daftar poin dangkal.'
+        );
+        lines.push(
+          '- Variasikan panjang kalimat secara alami: selingi kalimat analitis yang agak panjang dengan kalimat pendek yang lugas untuk memberi napas baca.'
+        );
+        lines.push(
+          '- Dilarang keras membuka paragraf dengan transisi klise seperti "Di era modern ini,", "Tidak dapat dipungkiri,", "Seiring perkembangan zaman,", "Pada akhirnya,", atau "Selain itu,".'
+        );
+        lines.push(
+          '- Sisipkan 1–2 skenario atau situasi sehari-hari yang konkret (misalnya dinamika diskusi keluarga, tekanan biaya, atau perbedaan cara belajar anak) tanpa mengarang data statistik palsu.'
+        );
+        lines.push(
+          '- Akui keterbatasan atau ketidakpastian di lapangan secara jujur agar tulisan terasa matang dan manusiawi.'
+        );
+      }
+
+      if (draft.columnistIncludeStructure) {
+        lines.push('');
+        lines.push('Struktur:');
+        lines.push('- Pembuka yang langsung menyentuh ketegangan masalah.');
+        lines.push('- Subjudul (##) yang informatif dan spesifik (bukan label kosong).');
+        lines.push(
+          '- Penutup yang memberi kerangka keputusan praktis, bukan khotbah penutup yang menggurui.'
+        );
+      }
+    }
+
     if (draft.humanTouchEnabled) {
       const humanRules: string[] = [];
       const typoLimit = clampTypoMax(draft.humanTypoMaxPerArticle);
@@ -293,6 +418,7 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     }
 
     if (draft.ruleSingleMdFile) {
+      lines.push('');
       lines.push(
         'Hasil kesemuanya taruh dalam 1 file .md , yang siap didownload dan nanti saya export ke code pengimpor artikle.'
       );
@@ -301,10 +427,21 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     return lines.join('\n');
   }, [
     draft.var_proposaljudul,
+    draft.var_bahasa,
     draft.ruleFormatGuide,
     draft.ruleSeoEeat,
     draft.ruleNoH1,
     draft.ruleSingleMdFile,
+    draft.columnistBriefEnabled,
+    draft.var_bidang,
+    draft.var_target_reader1,
+    draft.var_target_reader2,
+    draft.var_topic,
+    draft.var_A,
+    draft.var_B,
+    draft.var_berbagai_segi_vital,
+    draft.columnistIncludeAntiCadence,
+    draft.columnistIncludeStructure,
     draft.humanTouchEnabled,
     draft.humanFirstHandExp,
     draft.humanAiCadence,
@@ -313,8 +450,71 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     draft.humanTypoMaxPerArticle,
   ]);
 
-  const handleCopyPrompt = async (stage: 1 | 2) => {
-    const text = stage === 1 ? stage1Prompt : stage2Prompt;
+  const stage3Prompt = useMemo(() => {
+    const lines: string[] = [
+      'Tugas untuk AI:',
+      'Sunting ulang artikel berikut agar terasa lebih hidup, bernas, dan natural seperti tulisan editor manusia berpengalaman.',
+      '',
+      'Instruksi Penyuntingan:',
+    ];
+
+    const instructions: string[] = [];
+    if (draft.stage3RuleDeepen) {
+      instructions.push(
+        '- Perdalam argumen: Kembangkan bagian yang masih terlalu ringkas atau umum dengan alasan sebab-akibat yang lebih spesifik dan contoh situasi nyata yang masuk akal.'
+      );
+    }
+    if (draft.stage3RuleRhythm) {
+      instructions.push(
+        '- Perbaiki ritme kalimat: Pecah kalimat yang terlalu panjang dan berbelit, serta gabungkan kalimat pendek yang terpotong-potong agar alurnya mengalir enak saat dibaca bersuara.'
+      );
+    }
+    if (draft.stage3RuleCleanAi) {
+      instructions.push(
+        '- Bersihkan pola AI: Hapus pengulangan ide yang tidak menambah nilai, kurangi kata sifat berlebihan, dan ganti frasa transisi yang kaku menjadi penghubung yang lebih wajar.'
+      );
+    }
+    if (draft.stage3RulePreserveFacts) {
+      instructions.push(
+        '- Pertahankan fakta & makna: Jangan mengubah inti posisi argumen atau menambahkan klaim/angka yang tidak berdasar.'
+      );
+    }
+
+    if (instructions.length > 0) {
+      lines.push(...instructions);
+    } else {
+      lines.push('- Sunting agar lebih natural, jernih, dan enak dibaca tanpa mengubah fakta.');
+    }
+
+    lines.push('');
+    lines.push('Teks:');
+    lines.push(draft.stage3DraftText.trim() || '[tempel draf artikel di sini]');
+
+    return lines.join('\n');
+  }, [
+    draft.stage3RuleDeepen,
+    draft.stage3RuleRhythm,
+    draft.stage3RuleCleanAi,
+    draft.stage3RulePreserveFacts,
+    draft.stage3DraftText,
+  ]);
+
+  const sortedNotesForStage3 = useMemo(() => {
+    return [...notes].sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'draft' ? -1 : 1;
+      return new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime();
+    });
+  }, [notes]);
+
+  const stage3DraftWordCount = useMemo(() => {
+    const trimmed = draft.stage3DraftText.trim();
+    if (!trimmed) return 0;
+    return trimmed.split(/\s+/).filter(Boolean).length;
+  }, [draft.stage3DraftText]);
+
+  const handleCopyPrompt = async (stage: 1 | 2 | 3) => {
+    const text =
+      stage === 1 ? stage1Prompt : stage === 2 ? stage2Prompt : stage3Prompt;
     const ok = await copyTextWithFallback(text);
     if (ok) {
       setCopiedStage(stage);
@@ -356,17 +556,61 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       humanClearStance: true,
       humanTypoEnabled: true,
       humanTypoMaxPerArticle: 2,
+      columnistBriefEnabled: true,
+      var_bidang: '',
+      var_target_reader1: '',
+      var_target_reader2: '',
+      var_topic: '',
+      var_A: '',
+      var_B: '',
+      var_berbagai_segi_vital: '',
+      columnistIncludeAntiCadence: true,
+      columnistIncludeStructure: true,
     }));
     setCopyToast(null);
   };
 
+  const handleResetStage3 = () => {
+    setDraft((prev) => ({
+      ...prev,
+      stage3DraftText: '',
+      stage3RuleDeepen: true,
+      stage3RuleRhythm: true,
+      stage3RuleCleanAi: true,
+      stage3RulePreserveFacts: true,
+    }));
+    setSelectedNoteSlug('');
+    setCopyToast(null);
+  };
+
+  const handleLoadNoteToStage3 = (slug: string) => {
+    setSelectedNoteSlug(slug);
+    if (!slug) return;
+    const found = notes.find((n) => n.slug === slug);
+    if (!found) return;
+    const textWithTitle = found.title?.trim()
+      ? `${found.title.trim()}\n\n${found.contentMd || ''}`.trim()
+      : found.contentMd || '';
+    updateField('stage3DraftText', textWithTitle);
+  };
+
   const handleSendToStage2 = () => {
-    if (activeStep === 1) {
+    if (activeStep === 1 || activeStep === 3) {
       setActiveStep(2);
     }
     window.setTimeout(() => {
       stage2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       proposalStage2InputRef.current?.focus();
+    }, 60);
+  };
+
+  const handleGoToStage3 = () => {
+    if (activeStep !== 'all' && activeStep !== 3) {
+      setActiveStep(3);
+    }
+    window.setTimeout(() => {
+      stage3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      stage3TextInputRef.current?.focus();
     }, 60);
   };
 
@@ -412,13 +656,13 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
           </div>
           <h2 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-white pt-1">
             {en
-              ? 'AI Prompt Builder — 2-Stage Article Workflow'
-              : 'AI Prompt Builder — Mekanisme Pembuatan Artikel 2 Tahap'}
+              ? 'AI Prompt Builder — 3-Stage Article Workflow'
+              : 'AI Prompt Builder — Mekanisme Pembuatan Artikel 3 Tahap'}
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
             {en
-              ? 'Compose a structured Stage 1 theme & 10-title ideation prompt, filter your preferred titles, then generate a clean single .md import prompt in Stage 2.'
-              : 'Rangkai prompt ide tema & 10 judul berbasis argumen kontras di Tahap 1, pilah judul pilihan, lalu hasilkan prompt generasi artikel .md siap impor di Tahap 2.'}
+              ? 'Compose Stage 1 title proposals, generate a single .md import prompt in Stage 2, and polish AI drafts into crisp human-edited prose in Stage 3.'
+              : 'Rangkai proposal tema & 10 judul di Tahap 1, buat prompt generasi artikel .md di Tahap 2, lalu poles draf hasil AI agar lebih bernas dan natural di Tahap 3.'}
           </p>
         </div>
 
@@ -427,9 +671,10 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
           <div className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-1">
             {(
               [
-                { id: 'all' as const, label: en ? 'Both Stages' : 'Semua Tahap' },
+                { id: 'all' as const, label: en ? 'All Stages' : 'Semua Tahap' },
                 { id: 1 as const, label: en ? 'Stage 1' : 'Tahap 1' },
                 { id: 2 as const, label: en ? 'Stage 2' : 'Tahap 2' },
+                { id: 3 as const, label: en ? 'Stage 3' : 'Tahap 3' },
               ] as const
             ).map((stepItem) => (
               <button
@@ -882,6 +1127,286 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                 </div>
               </div>
 
+              {/* Brief Kolumnis, Konteks & Aturan Anti-"AI Cadence" */}
+              <div
+                className={`rounded-xl border p-4 space-y-3.5 transition-colors ${
+                  draft.columnistBriefEnabled
+                    ? 'border-[var(--ml-accent)]/40 bg-slate-50/90 dark:bg-slate-950/75'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2 text-xs font-display font-bold text-slate-900 dark:text-white">
+                      <PenTool className="w-4 h-4 text-[var(--ml-accent-text)]" />
+                      <span>
+                        {en
+                          ? 'Columnist Persona, Context & Anti-"AI Cadence" Brief'
+                          : 'Brief Kolumnis, Konteks & Aturan Anti-"AI Cadence"'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 text-[10px] font-semibold rounded ${
+                          draft.columnistBriefEnabled
+                            ? 'ml-accent-soft-bg'
+                            : 'bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {draft.columnistBriefEnabled
+                          ? en
+                            ? 'Active in Prompt'
+                            : 'Aktif di Prompt'
+                          : en
+                          ? 'Off'
+                          : 'Nonaktif'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {en
+                        ? 'Define columnist field, target readers, A vs B trade-offs, target word count (900–1,100), and sharp ## article structure.'
+                        : 'Atur persona kolumnis, pembaca sasaran, paradoks & trade-off pilihan A vs B, aturan gaya 900–1.100 kata, serta struktur artikel.'}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.columnistBriefEnabled}
+                    onClick={() =>
+                      updateField('columnistBriefEnabled', !draft.columnistBriefEnabled)
+                    }
+                    className="inline-flex items-center gap-2 shrink-0 text-xs font-semibold text-slate-800 dark:text-slate-100 cursor-pointer"
+                  >
+                    <span
+                      className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
+                        draft.columnistBriefEnabled
+                          ? 'bg-[var(--ml-accent)]'
+                          : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                          draft.columnistBriefEnabled ? 'translate-x-4.5' : 'translate-x-1'
+                        }`}
+                      />
+                    </span>
+                    <span>
+                      {en ? 'Include Columnist Brief' : 'Sertakan Brief Kolumnis'}
+                    </span>
+                  </button>
+                </div>
+
+                {draft.columnistBriefEnabled && (
+                  <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="pb-var-bidang"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Bidang Kolumnis</span>
+                          <code className="text-[10px] font-mono text-slate-400">var_bidang</code>
+                        </label>
+                        <input
+                          id="pb-var-bidang"
+                          type="text"
+                          value={draft.var_bidang}
+                          onChange={(e) => updateField('var_bidang', e.target.value)}
+                          placeholder="Misal: pendidikan & strategi karier"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pb-var-bahasa-s2"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Bahasa (Sinkron Tahap 1)</span>
+                          <code className="text-[10px] font-mono text-slate-400">var_bahasa</code>
+                        </label>
+                        <input
+                          id="pb-var-bahasa-s2"
+                          type="text"
+                          value={draft.var_bahasa}
+                          onChange={(e) => updateField('var_bahasa', e.target.value)}
+                          placeholder="Bahasa Indonesia"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pb-var-reader1"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Target Pembaca 1</span>
+                          <code className="text-[10px] font-mono text-slate-400">
+                            var_target_reader1
+                          </code>
+                        </label>
+                        <input
+                          id="pb-var-reader1"
+                          type="text"
+                          value={draft.var_target_reader1}
+                          onChange={(e) => updateField('var_target_reader1', e.target.value)}
+                          placeholder="Misal: orang tua siswa"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pb-var-reader2"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Target Pembaca 2</span>
+                          <code className="text-[10px] font-mono text-slate-400">
+                            var_target_reader2
+                          </code>
+                        </label>
+                        <input
+                          id="pb-var-reader2"
+                          type="text"
+                          value={draft.var_target_reader2}
+                          onChange={(e) => updateField('var_target_reader2', e.target.value)}
+                          placeholder="Misal: siswa SMP/SMA yang menimbang masa depan"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="pb-var-topic"
+                        className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                      >
+                        <span>Topik Utama</span>
+                        <code className="text-[10px] font-mono text-slate-400">var_topic</code>
+                      </label>
+                      <input
+                        id="pb-var-topic"
+                        type="text"
+                        value={draft.var_topic}
+                        onChange={(e) => updateField('var_topic', e.target.value)}
+                        placeholder="Masukkan topik, misal: memilih SMA umum vs. SMK strategis di era AI"
+                        className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label
+                          htmlFor="pb-var-a"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Pilihan / Sisi A</span>
+                          <code className="text-[10px] font-mono text-slate-400">var_A</code>
+                        </label>
+                        <input
+                          id="pb-var-a"
+                          type="text"
+                          value={draft.var_A}
+                          onChange={(e) => updateField('var_A', e.target.value)}
+                          placeholder="Misal: SMA umum"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="pb-var-b"
+                          className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                        >
+                          <span>Pilihan / Sisi B</span>
+                          <code className="text-[10px] font-mono text-slate-400">var_B</code>
+                        </label>
+                        <input
+                          id="pb-var-b"
+                          type="text"
+                          value={draft.var_B}
+                          onChange={(e) => updateField('var_B', e.target.value)}
+                          placeholder="Misal: SMK strategis"
+                          className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="pb-var-segi-vital"
+                        className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                      >
+                        <span>Jebakan &amp; Segi Vital yang Dibandingkan</span>
+                        <code className="text-[10px] font-mono text-slate-400">
+                          var_berbagai_segi_vital
+                        </code>
+                      </label>
+                      <textarea
+                        id="pb-var-segi-vital"
+                        rows={2}
+                        value={draft.var_berbagai_segi_vital}
+                        onChange={(e) => updateField('var_berbagai_segi_vital', e.target.value)}
+                        placeholder="Misal: (dari sisi biaya, kesiapan kerja, fleksibilitas kuliah, hingga risiko keusangan keahlian)."
+                        className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                      />
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/70 p-3">
+                        <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={draft.columnistIncludeAntiCadence}
+                            onChange={(e) =>
+                              updateField('columnistIncludeAntiCadence', e.target.checked)
+                            }
+                            className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                          />
+                          <div className="space-y-1">
+                            <span className="font-semibold block">
+                              Aturan Gaya &amp; Ritme (Anti-&ldquo;AI Cadence&rdquo;)
+                            </span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <li>Target 900–1.100 kata dengan penjelasan konkret.</li>
+                              <li>Variasikan kalimat analitis panjang dan kalimat pendek lugas.</li>
+                              <li>
+                                Larang pembuka klise (&ldquo;Di era modern ini,&rdquo;, &ldquo;Tidak dapat dipungkiri,&rdquo;, &ldquo;Pada akhirnya,&rdquo;, dll.).
+                              </li>
+                              <li>
+                                Sisipkan 1–2 skenario sehari-hari konkret tanpa statistik palsu &amp; akui keterbatasan di lapangan.
+                              </li>
+                            </ul>
+                          </div>
+                        </label>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/85 dark:bg-slate-900/70 p-3">
+                        <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={draft.columnistIncludeStructure}
+                            onChange={(e) =>
+                              updateField('columnistIncludeStructure', e.target.checked)
+                            }
+                            className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                          />
+                          <div className="space-y-1">
+                            <span className="font-semibold block">
+                              Struktur Kolumnis (Pembuka, Subjudul ##, Penutup Praktis)
+                            </span>
+                            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                              <li>Pembuka yang langsung menyentuh ketegangan masalah.</li>
+                              <li>Subjudul (<code className="font-mono">##</code>) yang informatif dan spesifik.</li>
+                              <li>Penutup berupa kerangka keputusan praktis, bukan khotbah menggurui.</li>
+                            </ul>
+                          </div>
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Sentuhan Humanis (Opsional) */}
               <div
                 className={`rounded-xl border p-4 space-y-3 transition-colors ${
@@ -1154,15 +1679,245 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                       ? 'Upload the .md format guide with this prompt, then download and import the output.'
                       : 'Unggah file panduan .md bersama prompt ini, lalu impor file .md hasilnya.'}
                   </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={onOpenImport}
+                      className="inline-flex items-center gap-1 font-semibold ml-accent-text hover:underline"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>{en ? 'Go to Importer' : 'Ke Pengimpor Artikel'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleGoToStage3}
+                      className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300 hover:underline"
+                    >
+                      <span>{en ? 'Polish in Stage 3' : 'Poles di Tahap 3'}</span>
+                      <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* TAHAP 3: POLES & SUNTING DRAF ARTIKEL HASIL AI */}
+      {(activeStep === 'all' || activeStep === 3) && (
+        <section
+          ref={stage3Ref}
+          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ml-accent-bg">
+                  3
+                </span>
+                <h3 className="text-base font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <span>
+                    {en
+                      ? 'Stage 3 — Polish & Human-Edit AI Draft (Post-Stage 2)'
+                      : 'Tahap 3 — Poles & Sunting Draf Artikel Hasil AI'}
+                  </span>
+                </h3>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {en
+                  ? 'If your draft is out (e.g., from your imported .md drafts) and you want to deepen arguments while breaking stiff AI cadence, load or paste it below.'
+                  : 'Kalau drafnya sudah keluar (misal dari daftar artikel draft hasil import file .md) dan Anda ingin menaikkan kedalaman sekaligus memecah kekakuan ritmenya.'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleResetStage3}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 transition-colors"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{en ? 'Reset Stage 3' : 'Reset Tahap 3'}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Draft Picker + Draft Text + Editing Checklist */}
+            <div className="lg:col-span-7 space-y-4">
+              {sortedNotesForStage3.length > 0 && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/75 dark:bg-slate-950/60 p-3.5 space-y-1.5">
+                  <label
+                    htmlFor="pb-stage3-note-picker"
+                    className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Wand2 className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
+                      <span>
+                        {en
+                          ? 'Quick-Load Draft from Notes List (.md Import)'
+                          : 'Ambil Cepat dari Daftar Catatan / Draft (.md hasil import)'}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {sortedNotesForStage3.length} {en ? 'notes' : 'catatan'}
+                    </span>
+                  </label>
+                  <select
+                    id="pb-stage3-note-picker"
+                    value={selectedNoteSlug}
+                    onChange={(e) => handleLoadNoteToStage3(e.target.value)}
+                    className="w-full px-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                  >
+                    <option value="">
+                      {en
+                        ? '— Select an article/draft to load into Teks —'
+                        : '— Pilih draf / artikel untuk dimuat ke kotak Teks —'}
+                    </option>
+                    {sortedNotesForStage3.map((n) => (
+                      <option key={n.slug} value={n.slug}>
+                        [{n.status === 'draft' ? 'DRAFT' : en ? 'PUB' : 'TERBIT'}] {n.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label
+                    htmlFor="pb-stage3-draft-text"
+                    className="text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    {en ? 'Article Draft Text (Teks)' : 'Draf Artikel yang Akan Disunting (Teks)'}
+                  </label>
+                  <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                    {stage3DraftWordCount.toLocaleString()} {en ? 'words' : 'kata'} ·{' '}
+                    {draft.stage3DraftText.length.toLocaleString()} {en ? 'chars' : 'karakter'}
+                  </span>
+                </div>
+                <textarea
+                  ref={stage3TextInputRef}
+                  id="pb-stage3-draft-text"
+                  rows={10}
+                  value={draft.stage3DraftText}
+                  onChange={(e) => updateField('stage3DraftText', e.target.value)}
+                  placeholder={
+                    en
+                      ? 'Paste the Stage 2 article draft here (or select one from the dropdown above)...'
+                      : 'Tempel draf artikel hasil Tahap 2 di sini (atau pilih langsung dari daftar catatan di atas)...'
+                  }
+                  className="w-full px-3 py-2.5 text-xs sm:text-sm font-mono leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                />
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-display font-bold text-slate-800 dark:text-slate-100">
+                  <CheckSquare className="w-4 h-4 text-[var(--ml-accent-text)]" />
+                  <span>
+                    {en
+                      ? 'Editorial Polishing Instructions'
+                      : 'Instruksi Penyuntingan (Otomatis Masuk ke Prompt Tahap 3)'}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.stage3RuleDeepen}
+                      onChange={(e) => updateField('stage3RuleDeepen', e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                    />
+                    <span>
+                      <strong>Perdalam argumen:</strong> Kembangkan bagian yang masih terlalu
+                      ringkas atau umum dengan alasan sebab-akibat yang lebih spesifik dan contoh
+                      situasi nyata yang masuk akal.
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.stage3RuleRhythm}
+                      onChange={(e) => updateField('stage3RuleRhythm', e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                    />
+                    <span>
+                      <strong>Perbaiki ritme kalimat:</strong> Pecah kalimat yang terlalu panjang
+                      dan berbelit, serta gabungkan kalimat pendek yang terpotong-potong agar alurnya
+                      mengalir enak saat dibaca bersuara.
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.stage3RuleCleanAi}
+                      onChange={(e) => updateField('stage3RuleCleanAi', e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                    />
+                    <span>
+                      <strong>Bersihkan pola AI:</strong> Hapus pengulangan ide yang tidak menambah
+                      nilai, kurangi kata sifat berlebihan, dan ganti frasa transisi yang kaku
+                      menjadi penghubung yang lebih wajar.
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.stage3RulePreserveFacts}
+                      onChange={(e) => updateField('stage3RulePreserveFacts', e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                    />
+                    <span>
+                      <strong>Pertahankan fakta &amp; makna:</strong> Jangan mengubah inti posisi
+                      argumen atau menambahkan klaim/angka yang tidak berdasar.
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Column: Live Prompt Preview Stage 3 */}
+            <div className="lg:col-span-5 space-y-3 lg:sticky lg:top-20">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-display font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
+                    <span>{en ? 'Live Preview — Stage 3' : 'Live Preview Prompt Tahap 3'}</span>
+                  </span>
                   <button
                     type="button"
-                    onClick={onOpenImport}
-                    className="inline-flex items-center gap-1 font-semibold ml-accent-text hover:underline"
+                    onClick={() => void handleCopyPrompt(3)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity"
                   >
-                    <Upload className="w-3 h-3" />
-                    <span>{en ? 'Go to Importer' : 'Ke Pengimpor Artikel'}</span>
+                    {copiedStage === 3 ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {copiedStage === 3
+                        ? en
+                          ? 'Copied!'
+                          : 'Tersalin!'
+                        : en
+                        ? 'Copy Prompt'
+                        : 'Salin Prompt'}
+                    </span>
                   </button>
                 </div>
+
+                <pre className="whitespace-pre-wrap break-words text-xs font-mono leading-relaxed p-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 max-h-[420px] overflow-y-auto">
+                  {stage3Prompt}
+                </pre>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {en
+                    ? 'Copy this prompt to polish your draft, then paste the refined Markdown back into your note editor.'
+                    : 'Salin prompt ini ke AI untuk memoles draf, lalu tempel hasil akhirnya kembali ke editor catatan Anda.'}
+                </p>
               </div>
             </div>
           </div>

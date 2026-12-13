@@ -519,8 +519,8 @@ export const NoteImportPanel: React.FC<NoteImportPanelProps> = ({
               <li>
                 <strong>{en ? 'Required vs Auto-Filled Fields:' : 'Kolom Wajib vs Otomatis:'}</strong>{' '}
                 {en
-                  ? 'Only "title" (or leading # H1) and "contentMd" ("content"/"body") are required. Missing "slug", "tags", "summary" (SEO meta description), "createdAt", "author", "status", and "Square Hero Cover" are generated automatically.'
-                  : 'Hanya "title" (atau # H1 di awal teks) dan "contentMd" ("content"/"body") yang wajib ada. "slug", "tags", "summary" (meta description SEO), "createdAt", "author", "status", dan "Cover Hero Persegi" otomatis dibuat bila dikosongkan.'}
+                  ? 'Only "title" (JSON property or YAML frontmatter title:) and "contentMd" ("content"/"body") are required—use ## / ### for body subheadings without H1. Missing "slug", "tags", "summary" (SEO meta description), "createdAt", "author", "status", and "Square Hero Cover" are generated automatically.'
+                  : 'Hanya "title" (properti JSON atau title: di frontmatter YAML) dan "contentMd" ("content"/"body") yang wajib ada—gunakan ## / ### untuk subjudul isi tanpa tag H1. "slug", "tags", "summary" (meta description SEO), "createdAt", "author", "status", dan "Cover Hero Persegi" otomatis dibuat bila dikosongkan.'}
               </li>
             </ul>
             <div className="pt-1 flex flex-col sm:flex-row gap-2">

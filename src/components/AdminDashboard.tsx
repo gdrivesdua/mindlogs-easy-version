@@ -2495,6 +2495,7 @@ export function AdminDashboard({
             setPromptBuilderOpen(false);
             setImportModalOpen(true);
           }}
+          notes={notes}
           language={config.site.language}
           en={en}
         />
