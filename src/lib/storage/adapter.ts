@@ -1514,6 +1514,36 @@ export async function verifyD1Secret(
   }
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    if (res.status === 403 && /turnstile/i.test(String(errBody.error || ''))) {
+      const statsRes = await fetch(`${cleanUrl}/api/stats`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token.trim()}`,
+        },
+      }).catch(() => null);
+      if (statsRes) {
+        if (statsRes.ok) {
+          return true;
+        }
+        const statsErr = (await statsRes.json().catch(() => ({}))) as { error?: string };
+        if (statsRes.status === 429) {
+          throw new Error(
+            statsErr.error ||
+              (en
+                ? 'Too many failed login attempts. Access temporarily blocked by server.'
+                : 'Terlalu banyak percobaan login gagal. Akses diblokir sementara oleh server.')
+          );
+        }
+        if (statsRes.status === 401) {
+          throw new Error(
+            statsErr.error ||
+              (en
+                ? 'Incorrect Editor Room token or password.'
+                : 'Token atau password Editor Room salah.')
+          );
+        }
+      }
+    }
     if (res.status === 429) {
       throw new Error(
         errBody.error ||

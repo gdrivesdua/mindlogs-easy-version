@@ -400,45 +400,6 @@ async function clearAuthFailures(ctxOrIpHash, env) {
   }
 }
 
-async function verifyTurnstileIfConfigured(request, env, rawIp) {
-  const turnstileSecret = String(env.TURNSTILE_SECRET_KEY || '').trim();
-  if (!turnstileSecret) return { ok: true };
-
-  let token = (request.headers.get('X-Turnstile-Token') || '').trim();
-  if (!token) {
-    try {
-      const cloned = request.clone();
-      const body = await readJsonWithLimit(cloned, MAX_SMALL_PAYLOAD_BYTES);
-      token = String(body?.turnstileToken || '').trim();
-    } catch {
-      token = '';
-    }
-  }
-  if (!token) {
-    return { ok: false, error: 'Verifikasi anti-bot Turnstile diperlukan.' };
-  }
-
-  try {
-    const form = new URLSearchParams();
-    form.set('secret', turnstileSecret);
-    form.set('response', token);
-    if (rawIp && rawIp !== 'local-dev') {
-      form.set('remoteip', rawIp);
-    }
-    const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-      method: 'POST',
-      body: form,
-    });
-    const data = await verifyRes.json().catch(() => ({}));
-    if (!data || !data.success) {
-      return { ok: false, error: 'Verifikasi Turnstile tidak valid atau kedaluwarsa.' };
-    }
-    return { ok: true };
-  } catch {
-    return { ok: false, error: 'Gagal memverifikasi tantangan keamanan Turnstile.' };
-  }
-}
-
 async function requireAdminAuth(request, env) {
   const rlCtx = await getRateLimitContext(request, env);
   const lockedSeconds = await checkAuthLockout(rlCtx, env);
@@ -2549,18 +2510,6 @@ export default {
           request,
           env,
           { 'Retry-After': String(lockedSeconds), 'Cache-Control': 'no-store' }
-        );
-      }
-
-      const turnstileCheck = await verifyTurnstileIfConfigured(request, env, rlCtx.rawIp);
-      if (!turnstileCheck.ok) {
-        await recordAuthFailure(rlCtx, env);
-        return jsonResponse(
-          { ok: false, error: turnstileCheck.error || 'Verifikasi keamanan gagal.' },
-          403,
-          request,
-          env,
-          { 'Cache-Control': 'no-store' }
         );
       }
 
