@@ -1052,6 +1052,10 @@ const PALETTE_PRIMARY_HEX: Record<ThemePaletteId, { primary: string; secondary?:
   'appetite-for-destruction': { primary: '#c81930', secondary: '#eba63b' },
   'use-your-illusion-i': { primary: '#c3221d', secondary: '#e5ba0b' },
   'use-your-illusion-ii': { primary: '#0088ce', secondary: '#1f2b8c' },
+  wordpress: { primary: '#3d6af2', secondary: '#527af2' },
+  'superman-1': { primary: '#07b0f2', secondary: '#f23838' },
+  'superman-2': { primary: '#d93b48', secondary: '#0367a6' },
+  'superman-3': { primary: '#0d9fd9', secondary: '#f26835' },
 };
 
 export interface HarmonizedHeroPalette {

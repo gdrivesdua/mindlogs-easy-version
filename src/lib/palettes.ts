@@ -5,7 +5,7 @@ export interface PaletteDefinition {
   name: string;
   nameEn: string;
   persona: string;
-  category: 'standard' | 'iron-maiden' | 'guns-n-roses';
+  category: 'standard' | 'iron-maiden' | 'guns-n-roses' | 'superman';
   description: string;
   descriptionEn: string;
   lightCanvas: string;
@@ -208,6 +208,55 @@ export const THEME_PALETTES: PaletteDefinition[] = [
     darkCanvas: '#060B11',
     colors: ['#060B11', '#0088CE', '#1F2B8C', '#5D64B0', '#257CA6', '#8C96A3', '#EFF4F7'],
   },
+  {
+    id: 'wordpress',
+    name: 'WordPress (Studio Cobalt)',
+    nameEn: 'WordPress (Studio Cobalt)',
+    persona: 'WordPress',
+    category: 'standard',
+    description: 'Biru kobalt penerbitan klasik berpadu kanvas abu-abu bersih #F2F2F2, arang #262626, emas, dan aksen lime.',
+    descriptionEn: 'Classic publishing cobalt paired with crisp #F2F2F2 light canvas, #262626 charcoal, gold, and lime accents.',
+    lightCanvas: '#F2F2F2',
+    darkCanvas: '#262626',
+    colors: ['#3D6AF2', '#527AF2', '#85A0F2', '#F2F2F2', '#262626', '#F2D63D', '#A3F23D'],
+  },
+  // Koleksi Edisi Superman
+  {
+    id: 'superman-1',
+    name: 'Superman 1 (Sky Cyan & Crimson)',
+    nameEn: 'Superman 1 (Sky Cyan & Crimson)',
+    persona: 'Superman Series',
+    category: 'superman',
+    description: 'Biru langit elektrik dan cyan terang berpadu merah emblem, kuning emas, dan baja gelap #2A3133.',
+    descriptionEn: 'Electric sky blue and bright cyan paired with emblem crimson, golden yellow, and #2A3133 steel slate.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#2A3133',
+    colors: ['#07B0F2', '#05C7F2', '#F2D022', '#D9B855', '#F23838', '#73703D', '#2A3133'],
+  },
+  {
+    id: 'superman-2',
+    name: 'Superman 2 (Metropolis Crimson & Teal)',
+    nameEn: 'Superman 2 (Metropolis Crimson & Teal)',
+    persona: 'Superman Series',
+    category: 'superman',
+    description: 'Merah ksatria #D93B48 berpadu biru kobalt Metropolis, teal tegas, emas, dan baja batu #455259.',
+    descriptionEn: 'Heroic crimson #D93B48 paired with Metropolis cobalt, crisp teal, gold, and #455259 slate steel.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#1F262A',
+    colors: ['#D93B48', '#0367A6', '#038C8C', '#F2D43D', '#BF3124', '#844F54', '#455259'],
+  },
+  {
+    id: 'superman-3',
+    name: 'Superman 3 (Solar Flare & Krypton)',
+    nameEn: 'Superman 3 (Solar Flare & Krypton)',
+    persona: 'Superman Series',
+    category: 'superman',
+    description: 'Biru azure #0D9FD9 berpadu oranye surya, emas cerah, maroon pekat #590202, dan hijau krypton.',
+    descriptionEn: 'Azure #0D9FD9 paired with solar flare orange, bright gold, deep #590202 maroon, and krypton green.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#141B20',
+    colors: ['#0D9FD9', '#F2CC0F', '#F28F38', '#F26835', '#590202', '#595732', '#346D84', '#70D90D'],
+  },
 ];
 
 export type ResolvedLogoVariant =
@@ -337,9 +386,13 @@ export function resolveLogoVariant(
     case 'appetite-for-destruction':
     case 'use-your-illusion-i':
     case 'use-your-illusion-ii':
+    case 'superman-1':
+    case 'superman-2':
+    case 'superman-3':
       return 'auto-industrial';
     case 'professional':
     case 'modern':
+    case 'wordpress':
     default:
       return 'auto-modern-tech';
   }

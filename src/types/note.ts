@@ -193,7 +193,11 @@ export type ThemePaletteId =
   | 'dance-of-death'
   | 'appetite-for-destruction'
   | 'use-your-illusion-i'
-  | 'use-your-illusion-ii';
+  | 'use-your-illusion-ii'
+  | 'wordpress'
+  | 'superman-1'
+  | 'superman-2'
+  | 'superman-3';
 
 export interface CustomSnippetsConfig {
   enabled: boolean;

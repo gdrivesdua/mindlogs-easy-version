@@ -5656,6 +5656,17 @@ export function AdminDashboard({
                             idleItemBorder:
                               'border-rose-200/70 dark:border-slate-800 bg-white/90 dark:bg-slate-900/75 hover:border-rose-300 dark:hover:border-slate-700',
                           },
+                          {
+                            category: 'superman' as const,
+                            heading: en
+                              ? 'Superman Color Editions'
+                              : 'Koleksi Edisi Superman',
+                            cardSurface:
+                              'border-indigo-200/90 dark:border-indigo-800/60 bg-indigo-50/80 dark:bg-indigo-950/25',
+                            headerBorder: 'border-indigo-200/70 dark:border-indigo-800/40',
+                            idleItemBorder:
+                              'border-indigo-200/70 dark:border-slate-800 bg-white/90 dark:bg-slate-900/75 hover:border-indigo-300 dark:hover:border-slate-700',
+                          },
                         ]
                       ).map((group) => (
                         <section
