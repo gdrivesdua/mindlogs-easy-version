@@ -115,6 +115,7 @@ import type { LegalPageId } from './LegalPagesView';
 import { LogoCustomizer } from './LogoCustomizer';
 import { NoteEditor } from './NoteEditor';
 import { NoteImportPanel } from './NoteImportPanel';
+import { PromptBuilderPanel } from './PromptBuilderPanel';
 
 export type AdminTab = 'notes' | 'editor' | 'stats' | 'comments' | 'settings';
 
@@ -199,6 +200,7 @@ export function AdminDashboard({
   );
   const [editingNote, setEditingNote] = useState<Note | null>(initialEditNote || null);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [promptBuilderOpen, setPromptBuilderOpen] = useState(false);
   const [h1AuditPanelOpen, setH1AuditPanelOpen] = useState(false);
   const [h1AuditFilter, setH1AuditFilter] = useState<'all' | 'published'>('all');
   const [h1BulkFixing, setH1BulkFixing] = useState(false);
@@ -2203,7 +2205,10 @@ export function AdminDashboard({
       <AdminFloatingMenu
         tab={tab}
         onSelectTab={(nextTab) => {
-          if (nextTab === 'notes') setImportModalOpen(false);
+          if (nextTab === 'notes') {
+            setImportModalOpen(false);
+            setPromptBuilderOpen(false);
+          }
           if (nextTab === 'editor' && tab !== 'editor') {
             setEditingNote(null);
           }
@@ -2483,6 +2488,16 @@ export function AdminDashboard({
             setAdminNotesPage(1);
           }}
         />
+      ) : tab === 'notes' && promptBuilderOpen ? (
+        <PromptBuilderPanel
+          onBack={() => setPromptBuilderOpen(false)}
+          onOpenImport={() => {
+            setPromptBuilderOpen(false);
+            setImportModalOpen(true);
+          }}
+          language={config.site.language}
+          en={en}
+        />
       ) : tab === 'notes' && (
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 overflow-hidden">
           {notes.length === 0 ? (
@@ -2503,7 +2518,21 @@ export function AdminDashboard({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setImportModalOpen(true)}
+                  onClick={() => {
+                    setImportModalOpen(false);
+                    setPromptBuilderOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{en ? 'AI Prompt Builder' : 'AI Prompt Builder'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPromptBuilderOpen(false);
+                    setImportModalOpen(true);
+                  }}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                 >
                   <Upload className="w-3.5 h-3.5" />
@@ -2592,6 +2621,7 @@ export function AdminDashboard({
                         type="button"
                         onClick={() => {
                           setImportModalOpen(false);
+                          setPromptBuilderOpen(false);
                           setH1AuditPanelOpen((prev) => !prev);
                         }}
                         title={
@@ -2636,6 +2666,25 @@ export function AdminDashboard({
                         type="button"
                         onClick={() => {
                           setH1AuditPanelOpen(false);
+                          setImportModalOpen(false);
+                          setPromptBuilderOpen(true);
+                        }}
+                        title={
+                          en
+                            ? '2-Stage AI Prompt Builder for article titles & .md generation'
+                            : 'AI Prompt Builder 2 Tahap untuk proposal judul & generasi artikel .md'
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold tracking-wide rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/55 transition-colors min-h-[40px]"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>AI Prompt Builder</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setH1AuditPanelOpen(false);
+                          setPromptBuilderOpen(false);
                           setImportModalOpen(true);
                         }}
                         title={
