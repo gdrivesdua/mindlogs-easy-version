@@ -431,11 +431,26 @@ export interface TopNoteStat {
   humanViews: number;
 }
 
+export interface PeriodViewBreakdown {
+  totalViews: number;
+  humanViews: number;
+  botViews: number;
+}
+
+export interface PeriodStatsSummary {
+  total: PeriodViewBreakdown;
+  today: PeriodViewBreakdown;
+  last7Days: PeriodViewBreakdown;
+  last15Days: PeriodViewBreakdown;
+  thisMonth: PeriodViewBreakdown;
+}
+
 export interface VaultStats {
   source: 'd1-live' | 'local-session';
   totalViews: number;
   humanViews: number;
   botViews: number;
+  periods?: PeriodStatsSummary;
   crawlers: CrawlerBreakdown[];
   topNotes: TopNoteStat[];
   recentLogs: Array<{

@@ -9,6 +9,7 @@ import { LegalPagesView } from './components/LegalPagesView';
 import { Navbar, type ActiveRoute } from './components/Navbar';
 import { NoteDetailView } from './components/NoteDetailView';
 import { NoteListView } from './components/NoteListView';
+import type { Stage3PolishRequest } from './components/PromptBuilderPanel';
 import { SeoInspectorView } from './components/SeoInspectorView';
 import { ShareBar } from './components/ShareBar';
 import { TagArchiveView } from './components/TagArchiveView';
@@ -234,6 +235,8 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState(initial.tag);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [pendingEditNote, setPendingEditNote] = useState<Note | null>(null);
+  const [polishRequest, setPolishRequest] = useState<Stage3PolishRequest | null>(null);
+  const polishNonceRef = useRef(0);
   const [adminTab, setAdminTab] = useState<AdminTab>('notes');
   const [composeRequestNonce, setComposeRequestNonce] = useState(0);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
@@ -636,6 +639,9 @@ export default function App() {
   };
 
   const handleOpenAdmin = () => {
+    setPendingEditNote(null);
+    setPolishRequest(null);
+    setAdminTab('notes');
     if (session.authenticated) {
       navigateUrl('admin');
       return;
@@ -668,6 +674,7 @@ export default function App() {
   const handleLogout = () => {
     setSession({ authenticated: false, method: 'passphrase' });
     setPendingEditNote(null);
+    setPolishRequest(null);
     setAdminTab('notes');
     window.sessionStorage.setItem(DEV_LOGGED_OUT_KEY, '1');
     window.sessionStorage.removeItem(SESSION_KEY);
@@ -714,15 +721,46 @@ export default function App() {
           saveNoteHandlerRef.current?.();
         }}
         onHeaderQuickCompose={() => {
+          setPolishRequest(null);
           setPendingEditNote(null);
           setComposeRequestNonce((n) => n + 1);
           setAdminTab('editor');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onHeaderQuickConfig={() => {
+          setPolishRequest(null);
           setAdminTab('settings');
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        hasCurrentNote={
+          activeRoute === 'note' && Boolean(currentNote && !isCurrentNoteStubLoading)
+        }
+        onEditCurrentNote={
+          activeRoute === 'note' && currentNote && !isCurrentNoteStubLoading
+            ? () => {
+                setPolishRequest(null);
+                setPendingEditNote(currentNote);
+                setAdminTab('editor');
+                navigateUrl('admin');
+              }
+            : undefined
+        }
+        onPolishCurrentNote={
+          activeRoute === 'note' && currentNote && !isCurrentNoteStubLoading
+            ? () => {
+                setPendingEditNote(null);
+                polishNonceRef.current += 1;
+                setPolishRequest({
+                  nonce: polishNonceRef.current,
+                  title: currentNote.title,
+                  contentMd: currentNote.contentMd,
+                  slug: currentNote.slug,
+                });
+                setAdminTab('notes');
+                navigateUrl('admin');
+              }
+            : undefined
+        }
         onLogout={handleLogout}
       />
 
@@ -782,11 +820,6 @@ export default function App() {
               onBack={() => navigateUrl('home')}
               onOpenNote={(slug) => navigateUrl('note', slug)}
               onSelectTag={(tag) => navigateUrl('home', null, tag)}
-              onEditNote={(noteToEdit) => {
-                setPendingEditNote(noteToEdit);
-                setAdminTab('editor');
-                navigateUrl('admin');
-              }}
             />
           ) : (
             <main className="max-w-3xl mx-auto px-4 sm:px-6 py-16 text-center">
@@ -832,6 +865,7 @@ export default function App() {
             storage={storage}
             isDark={isDark}
             initialEditNote={pendingEditNote}
+            polishRequest={polishRequest}
             activeTab={adminTab}
             onTabChange={setAdminTab}
             composeRequestNonce={composeRequestNonce}

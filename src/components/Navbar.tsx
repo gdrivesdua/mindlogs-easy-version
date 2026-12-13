@@ -8,6 +8,7 @@ import {
   RefreshCw,
   Save,
   Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -66,6 +67,9 @@ interface NavbarProps {
   onHeaderSaveNote?: () => void;
   onHeaderQuickCompose?: () => void;
   onHeaderQuickConfig?: () => void;
+  hasCurrentNote?: boolean;
+  onEditCurrentNote?: () => void;
+  onPolishCurrentNote?: () => void;
   onLogout?: () => void;
 }
 
@@ -96,6 +100,9 @@ export function Navbar({
   onHeaderSaveNote,
   onHeaderQuickCompose,
   onHeaderQuickConfig,
+  hasCurrentNote = false,
+  onEditCurrentNote,
+  onPolishCurrentNote,
   onLogout,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -312,6 +319,64 @@ export function Navbar({
                 </>
               )}
 
+              {onLogout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onLogout();
+                  }}
+                  aria-label={en ? 'Sign Out' : 'Keluar'}
+                  title={en ? 'Sign Out' : 'Keluar'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/90 dark:bg-red-950/40 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                >
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{en ? 'Sign Out' : 'Keluar'}</span>
+                </button>
+              )}
+            </div>
+          ) : activeRoute === 'note' && isAuthenticated && hasCurrentNote ? (
+            <div className="inline-flex items-center gap-1.5 shrink-0">
+              {onEditCurrentNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onEditCurrentNote();
+                  }}
+                  aria-label={en ? 'Edit Note' : 'Edit Catatan'}
+                  title={en ? 'Edit Note' : 'Edit Catatan'}
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg ml-cta-btn transition-opacity whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
+                >
+                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">{en ? 'Edit' : 'Edit'}</span>
+                  <span className="hidden sm:inline">{en ? 'Edit Note' : 'Edit Catatan'}</span>
+                </button>
+              )}
+              {onPolishCurrentNote && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    onPolishCurrentNote();
+                  }}
+                  aria-label={
+                    en
+                      ? 'Polish Article — Stage 3 AI Draft Editor'
+                      : 'Poles Artikel — Tahap 3 Poles & Sunting Draf Artikel Hasil AI'
+                  }
+                  title={
+                    en
+                      ? 'Stage 3 — Polish & Human-Edit AI Draft'
+                      : 'Tahap 3 — Poles & Sunting Draf Artikel Hasil AI'
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="sm:hidden">{en ? 'Polish' : 'Poles'}</span>
+                  <span className="hidden sm:inline">{en ? 'Polish Article' : 'Poles Artikel'}</span>
+                </button>
+              )}
               {onLogout && (
                 <button
                   type="button"

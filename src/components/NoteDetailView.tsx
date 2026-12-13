@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, Edit3, Lock, Share2, ZoomIn } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Lock, Share2, ZoomIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isManualAdsGloballyReady,
@@ -49,7 +49,6 @@ interface NoteDetailViewProps {
   onBack: () => void;
   onOpenNote: (slug: string) => void;
   onSelectTag: (tag: string) => void;
-  onEditNote: (note: Note) => void;
 }
 
 function formatDateLong(iso: string, language: SiteLanguage): string {
@@ -73,7 +72,6 @@ export function NoteDetailView({
   onBack,
   onOpenNote,
   onSelectTag,
-  onEditNote,
 }: NoteDetailViewProps) {
   const [linkCopied, setLinkCopied] = useState(false);
   const [featuredImageSrc, setFeaturedImageSrc] = useState<string | null>(null);
@@ -552,17 +550,6 @@ export function NoteDetailView({
             {linkCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5" />}
             <span>{linkCopied ? (en ? 'Link Copied' : 'Tautan Tersalin') : en ? 'Copy Link' : 'Salin Tautan'}</span>
           </button>
-
-          {isAuthenticated && (
-            <button
-              type="button"
-              onClick={() => onEditNote(note)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity min-h-[38px]"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>{en ? 'Edit Note' : 'Edit Catatan'}</span>
-            </button>
-          )}
         </div>
       </div>
 

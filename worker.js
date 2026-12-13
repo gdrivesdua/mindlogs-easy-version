@@ -12,7 +12,7 @@
  * ============================================================================
  */
 
-const WORKER_SCRIPT_VERSION = '2026-12-12.tag-seo-v8';
+const WORKER_SCRIPT_VERSION = '2026-12-13.stats-periods-v9';
 const TAG_INDEX_MIN_NOTES = 3;
 
 const MAX_IMAGE_BYTES = 550 * 1024; // Batas aman ukuran gambar Base64 di row D1 (~550 KB)
@@ -3009,13 +3009,59 @@ export default {
         return authCheck.response;
       }
 
+      const now = new Date();
+      const utcYear = now.getUTCFullYear();
+      const utcMonth = now.getUTCMonth();
+      const utcDay = now.getUTCDate();
+      const parseBoundaryIso = (paramName, fallbackDate) => {
+        const raw = url.searchParams.get(paramName);
+        if (raw) {
+          const parsedMs = Date.parse(raw);
+          if (Number.isFinite(parsedMs)) {
+            return new Date(parsedMs).toISOString();
+          }
+        }
+        return fallbackDate.toISOString();
+      };
+
+      const todayStartIso = parseBoundaryIso(
+        'todayStart',
+        new Date(Date.UTC(utcYear, utcMonth, utcDay, 0, 0, 0, 0))
+      );
+      const last7StartIso = parseBoundaryIso(
+        'last7Start',
+        new Date(Date.UTC(utcYear, utcMonth, utcDay - 6, 0, 0, 0, 0))
+      );
+      const last15StartIso = parseBoundaryIso(
+        'last15Start',
+        new Date(Date.UTC(utcYear, utcMonth, utcDay - 14, 0, 0, 0, 0))
+      );
+      const monthStartIso = parseBoundaryIso(
+        'monthStart',
+        new Date(Date.UTC(utcYear, utcMonth, 1, 0, 0, 0, 0))
+      );
+
       const totals = await env.DB.prepare(
         `SELECT
            COUNT(*) AS totalViews,
            SUM(CASE WHEN viewer_type = 'human' THEN 1 ELSE 0 END) AS humanViews,
-           SUM(CASE WHEN viewer_type = 'bot' THEN 1 ELSE 0 END) AS botViews
+           SUM(CASE WHEN viewer_type = 'bot' THEN 1 ELSE 0 END) AS botViews,
+           SUM(CASE WHEN viewed_at >= ?1 THEN 1 ELSE 0 END) AS todayTotalViews,
+           SUM(CASE WHEN viewed_at >= ?1 AND viewer_type = 'human' THEN 1 ELSE 0 END) AS todayHumanViews,
+           SUM(CASE WHEN viewed_at >= ?1 AND viewer_type = 'bot' THEN 1 ELSE 0 END) AS todayBotViews,
+           SUM(CASE WHEN viewed_at >= ?2 THEN 1 ELSE 0 END) AS last7TotalViews,
+           SUM(CASE WHEN viewed_at >= ?2 AND viewer_type = 'human' THEN 1 ELSE 0 END) AS last7HumanViews,
+           SUM(CASE WHEN viewed_at >= ?2 AND viewer_type = 'bot' THEN 1 ELSE 0 END) AS last7BotViews,
+           SUM(CASE WHEN viewed_at >= ?3 THEN 1 ELSE 0 END) AS last15TotalViews,
+           SUM(CASE WHEN viewed_at >= ?3 AND viewer_type = 'human' THEN 1 ELSE 0 END) AS last15HumanViews,
+           SUM(CASE WHEN viewed_at >= ?3 AND viewer_type = 'bot' THEN 1 ELSE 0 END) AS last15BotViews,
+           SUM(CASE WHEN viewed_at >= ?4 THEN 1 ELSE 0 END) AS monthTotalViews,
+           SUM(CASE WHEN viewed_at >= ?4 AND viewer_type = 'human' THEN 1 ELSE 0 END) AS monthHumanViews,
+           SUM(CASE WHEN viewed_at >= ?4 AND viewer_type = 'bot' THEN 1 ELSE 0 END) AS monthBotViews
          FROM page_views`
-      ).first();
+      )
+        .bind(todayStartIso, last7StartIso, last15StartIso, monthStartIso)
+        .first();
 
       const crawlersRes = await env.DB.prepare(
         `SELECT bot_name AS botName, COUNT(*) AS count, MAX(viewed_at) AS lastSeen
@@ -3046,12 +3092,39 @@ export default {
          LIMIT 20`
       ).all();
 
+      const totalViews = Number(totals?.totalViews || 0);
+      const humanViews = Number(totals?.humanViews || 0);
+      const botViews = Number(totals?.botViews || 0);
+
       return jsonResponse(
         {
           source: 'd1-live',
-          totalViews: Number(totals?.totalViews || 0),
-          humanViews: Number(totals?.humanViews || 0),
-          botViews: Number(totals?.botViews || 0),
+          totalViews,
+          humanViews,
+          botViews,
+          periods: {
+            total: { totalViews, humanViews, botViews },
+            today: {
+              totalViews: Number(totals?.todayTotalViews || 0),
+              humanViews: Number(totals?.todayHumanViews || 0),
+              botViews: Number(totals?.todayBotViews || 0),
+            },
+            last7Days: {
+              totalViews: Number(totals?.last7TotalViews || 0),
+              humanViews: Number(totals?.last7HumanViews || 0),
+              botViews: Number(totals?.last7BotViews || 0),
+            },
+            last15Days: {
+              totalViews: Number(totals?.last15TotalViews || 0),
+              humanViews: Number(totals?.last15HumanViews || 0),
+              botViews: Number(totals?.last15BotViews || 0),
+            },
+            thisMonth: {
+              totalViews: Number(totals?.monthTotalViews || 0),
+              humanViews: Number(totals?.monthHumanViews || 0),
+              botViews: Number(totals?.monthBotViews || 0),
+            },
+          },
           crawlers: crawlersRes.results || [],
           topNotes: topNotesRes.results || [],
           recentLogs: recentRes.results || [],

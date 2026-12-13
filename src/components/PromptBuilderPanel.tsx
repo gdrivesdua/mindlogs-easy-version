@@ -56,9 +56,19 @@ interface PromptBuilderDraft {
   stage3RulePreserveFacts: boolean;
 }
 
+export interface Stage3PolishRequest {
+  nonce: number;
+  title: string;
+  contentMd: string;
+  slug?: string;
+  fromEditor?: boolean;
+}
+
 interface PromptBuilderPanelProps {
   onBack: () => void;
+  onBackToEditor?: () => void;
   onOpenImport: () => void;
+  stage3Preset?: Stage3PolishRequest | null;
   notes?: Note[];
   language?: SiteLanguage;
   en: boolean;
@@ -227,21 +237,51 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
 
 export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   onBack,
+  onBackToEditor,
   onOpenImport,
+  stage3Preset = null,
   notes = [],
   en,
 }) => {
   const [draft, setDraft] = useState<PromptBuilderDraft>(() => loadSavedDraft());
-  const [activeStep, setActiveStep] = useState<'all' | 1 | 2 | 3>('all');
+  const [activeStep, setActiveStep] = useState<'all' | 1 | 2 | 3>(() =>
+    stage3Preset ? 3 : 'all'
+  );
   const [copiedStage, setCopiedStage] = useState<1 | 2 | 3 | null>(null);
   const [copyToast, setCopyToast] = useState<string | null>(null);
-  const [selectedNoteSlug, setSelectedNoteSlug] = useState<string>('');
+  const [selectedNoteSlug, setSelectedNoteSlug] = useState<string>(
+    () => stage3Preset?.slug || ''
+  );
 
   const stage1Ref = useRef<HTMLElement | null>(null);
   const stage2Ref = useRef<HTMLElement | null>(null);
   const stage3Ref = useRef<HTMLElement | null>(null);
   const proposalStage2InputRef = useRef<HTMLTextAreaElement | null>(null);
   const stage3TextInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const lastAppliedPresetNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!stage3Preset) return;
+    if (lastAppliedPresetNonceRef.current === stage3Preset.nonce) return;
+    lastAppliedPresetNonceRef.current = stage3Preset.nonce;
+
+    const textWithTitle = stage3Preset.title.trim()
+      ? `${stage3Preset.title.trim()}\n\n${stage3Preset.contentMd || ''}`.trim()
+      : stage3Preset.contentMd || '';
+
+    setDraft((prev) => ({
+      ...prev,
+      stage3DraftText: textWithTitle,
+    }));
+    setSelectedNoteSlug(stage3Preset.slug || '');
+    setActiveStep(3);
+
+    const timer = window.setTimeout(() => {
+      stage3Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      stage3TextInputRef.current?.focus();
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [stage3Preset]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -641,6 +681,16 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
+            {onBackToEditor && (
+              <button
+                type="button"
+                onClick={onBackToEditor}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{en ? 'Back to Article Editor' : 'Kembali ke Editor Artikel'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBack}

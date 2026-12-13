@@ -91,6 +91,7 @@ interface NoteEditorProps {
   onCancel: () => void;
   onStateChange?: (state: { saving: boolean; status: NoteStatus }) => void;
   onRegisterSubmit?: (submitFn: (() => void) | null) => void;
+  onOpenStage3Polish?: (draft: { title: string; contentMd: string; slug?: string }) => void;
 }
 
 const EDITOR_MODE_STORAGE_KEY = 'devlog_editor_experience_mode';
@@ -138,6 +139,7 @@ export function NoteEditor({
   onCancel,
   onStateChange,
   onRegisterSubmit,
+  onOpenStage3Polish,
 }: NoteEditorProps) {
   const en = isEnglishLang(language);
   const isEditing = Boolean(initialNote);
@@ -1866,6 +1868,32 @@ export function NoteEditor({
               <Lock className="w-3.5 h-3.5" />
               <span>{en ? 'Lock Section (Padlock)' : 'Kunci Bagian (Gembok)'}</span>
             </button>
+
+            {/* Link ke Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (khusus saat mengedit artikel yang sudah ada) */}
+            {isEditing && onOpenStage3Polish && (
+              <>
+                <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" aria-hidden="true" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenStage3Polish({
+                      title,
+                      contentMd,
+                      slug: initialNote?.slug,
+                    })
+                  }
+                  title={
+                    en
+                      ? 'Stage 3 — Polish & Human-Edit AI Draft (loads this article into Stage 3)'
+                      : 'Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (bawa teks artikel ini ke Tahap 3)'
+                  }
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>{en ? 'Stage 3 — Polish AI Draft' : 'Tahap 3 — Poles Artikel'}</span>
+                </button>
+              </>
+            )}
           </div>
 
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-1">

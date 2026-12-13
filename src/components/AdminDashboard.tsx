@@ -1,7 +1,9 @@
 import {
   AlertTriangle,
   BarChart3,
+  BookOpen,
   Bot,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -79,6 +81,11 @@ import {
   type BodyH1InspectionResult,
 } from '../lib/markdown';
 import { TAG_INDEX_MIN_NOTES, resolveAbsoluteImageUrl } from '../lib/seo';
+import {
+  computePublishedArticleAggregates,
+  getStatsPeriodBoundaries,
+  type StatsPeriodKey,
+} from '../lib/statsAggregates';
 import { buildFrontpageSocialCopy } from '../lib/socialSeoCopy';
 import {
   EXPECTED_WORKER_VERSION,
@@ -115,7 +122,7 @@ import type { LegalPageId } from './LegalPagesView';
 import { LogoCustomizer } from './LogoCustomizer';
 import { NoteEditor } from './NoteEditor';
 import { NoteImportPanel } from './NoteImportPanel';
-import { PromptBuilderPanel } from './PromptBuilderPanel';
+import { PromptBuilderPanel, type Stage3PolishRequest } from './PromptBuilderPanel';
 
 export type AdminTab = 'notes' | 'editor' | 'stats' | 'comments' | 'settings';
 
@@ -126,6 +133,7 @@ interface AdminDashboardProps {
   storage: StorageAdapter;
   isDark: boolean;
   initialEditNote?: Note | null;
+  polishRequest?: Stage3PolishRequest | null;
   activeTab?: AdminTab;
   onTabChange?: (tab: AdminTab) => void;
   composeRequestNonce?: number;
@@ -173,6 +181,7 @@ export function AdminDashboard({
   storage,
   isDark,
   initialEditNote,
+  polishRequest,
   activeTab: controlledTab,
   onTabChange,
   composeRequestNonce,
@@ -186,7 +195,9 @@ export function AdminDashboard({
   onOpenNotePublic,
   onOpenLegalPage,
 }: AdminDashboardProps) {
-  const [internalTab, setInternalTab] = useState<AdminTab>(initialEditNote ? 'editor' : 'notes');
+  const [internalTab, setInternalTab] = useState<AdminTab>(
+    polishRequest ? 'notes' : initialEditNote ? 'editor' : 'notes'
+  );
   const tab = controlledTab ?? internalTab;
   const setTab = useCallback(
     (next: AdminTab) => {
@@ -198,9 +209,15 @@ export function AdminDashboard({
     },
     [onTabChange]
   );
-  const [editingNote, setEditingNote] = useState<Note | null>(initialEditNote || null);
+  const [editingNote, setEditingNote] = useState<Note | null>(
+    polishRequest ? null : initialEditNote || null
+  );
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [promptBuilderOpen, setPromptBuilderOpen] = useState(false);
+  const [promptBuilderOpen, setPromptBuilderOpen] = useState(Boolean(polishRequest));
+  const [activeStage3Preset, setActiveStage3Preset] = useState<Stage3PolishRequest | null>(
+    polishRequest || null
+  );
+  const [cameFromEditorForPolish, setCameFromEditorForPolish] = useState(false);
   const [h1AuditPanelOpen, setH1AuditPanelOpen] = useState(false);
   const [h1AuditFilter, setH1AuditFilter] = useState<'all' | 'published'>('all');
   const [h1BulkFixing, setH1BulkFixing] = useState(false);
@@ -229,6 +246,7 @@ export function AdminDashboard({
     }
   });
   const [stats, setStats] = useState<VaultStats | null>(null);
+  const [statsPeriod, setStatsPeriod] = useState<StatsPeriodKey>('total');
   const [loadingStats, setLoadingStats] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -820,13 +838,30 @@ export function AdminDashboard({
 
   useEffect(() => {
     if (initialEditNote) {
+      setCameFromEditorForPolish(false);
+      setPromptBuilderOpen(false);
+      setImportModalOpen(false);
       setEditingNote(initialEditNote);
       setTab('editor');
     }
   }, [initialEditNote, setTab]);
 
   useEffect(() => {
+    if (polishRequest) {
+      setEditingNote(null);
+      setCameFromEditorForPolish(false);
+      setImportModalOpen(false);
+      setPromptBuilderOpen(true);
+      setActiveStage3Preset(polishRequest);
+      setTab('notes');
+    }
+  }, [polishRequest, setTab]);
+
+  useEffect(() => {
     if (composeRequestNonce && composeRequestNonce > 0) {
+      setCameFromEditorForPolish(false);
+      setPromptBuilderOpen(false);
+      setImportModalOpen(false);
       setEditingNote(null);
       setTab('editor');
     }
@@ -855,6 +890,11 @@ export function AdminDashboard({
       loadStats();
     }
   }, [tab]);
+
+  const publishedAggregates = useMemo(
+    () => computePublishedArticleAggregates(notes, getStatsPeriodBoundaries()),
+    [notes, stats]
+  );
 
   const flushRemoteConfigSync = useCallback(
     async (
@@ -2490,11 +2530,24 @@ export function AdminDashboard({
         />
       ) : tab === 'notes' && promptBuilderOpen ? (
         <PromptBuilderPanel
-          onBack={() => setPromptBuilderOpen(false)}
+          onBack={() => {
+            setCameFromEditorForPolish(false);
+            setPromptBuilderOpen(false);
+          }}
+          onBackToEditor={
+            cameFromEditorForPolish && editingNote
+              ? () => {
+                  setPromptBuilderOpen(false);
+                  setTab('editor');
+                }
+              : undefined
+          }
           onOpenImport={() => {
+            setCameFromEditorForPolish(false);
             setPromptBuilderOpen(false);
             setImportModalOpen(true);
           }}
+          stage3Preset={activeStage3Preset}
           notes={notes}
           language={config.site.language}
           en={en}
@@ -3230,6 +3283,24 @@ export function AdminDashboard({
           existingTags={Array.from(new Set(notes.flatMap((n) => n.tags || [])))}
           onStateChange={onEditorStateChange}
           onRegisterSubmit={onRegisterSaveNote}
+          onOpenStage3Polish={(draftInfo) => {
+            setEditingNote((prev) =>
+              prev
+                ? { ...prev, title: draftInfo.title, contentMd: draftInfo.contentMd }
+                : prev
+            );
+            setCameFromEditorForPolish(true);
+            setImportModalOpen(false);
+            setPromptBuilderOpen(true);
+            setActiveStage3Preset({
+              nonce: Date.now(),
+              title: draftInfo.title,
+              contentMd: draftInfo.contentMd,
+              slug: draftInfo.slug,
+              fromEditor: true,
+            });
+            setTab('notes');
+          }}
           onSaveSuccess={async (saved) => {
             const refreshedNotes = (await onNotesChanged()) || notes;
             void syncFrontpageNow(refreshedNotes, false);
@@ -3250,7 +3321,48 @@ export function AdminDashboard({
       )}
 
       {/* TAB 3: VIEWER & CRAWLER STATS */}
-      {tab === 'stats' && (
+      {tab === 'stats' && (() => {
+        const periodDefinitions: Array<{
+          key: StatsPeriodKey;
+          label: string;
+          shortLabel: string;
+        }> = [
+          { key: 'today', label: en ? 'Today' : 'Hari Ini', shortLabel: en ? 'Today' : 'Hari Ini' },
+          {
+            key: 'last7Days',
+            label: en ? 'Last 7 Days' : '7 Hari Terakhir',
+            shortLabel: en ? '7 Days' : '7 Hari',
+          },
+          {
+            key: 'last15Days',
+            label: en ? 'Last 15 Days' : '15 Hari Terakhir',
+            shortLabel: en ? '15 Days' : '15 Hari',
+          },
+          {
+            key: 'thisMonth',
+            label: en ? 'This Month' : 'Bulan Ini',
+            shortLabel: en ? 'Month' : 'Bulan Ini',
+          },
+          { key: 'total', label: en ? 'All-Time Total' : 'Total', shortLabel: 'Total' },
+        ];
+
+        const fallbackTotalPeriod = {
+          totalViews: stats?.totalViews ?? 0,
+          humanViews: stats?.humanViews ?? 0,
+          botViews: stats?.botViews ?? 0,
+        };
+        const periodMap = stats?.periods ?? {
+          total: fallbackTotalPeriod,
+          today: { totalViews: 0, humanViews: 0, botViews: 0 },
+          last7Days: { totalViews: 0, humanViews: 0, botViews: 0 },
+          last15Days: { totalViews: 0, humanViews: 0, botViews: 0 },
+          thisMonth: { totalViews: 0, humanViews: 0, botViews: 0 },
+        };
+        const activePeriodViews = periodMap[statsPeriod] ?? fallbackTotalPeriod;
+        const activePeriodLabel =
+          periodDefinitions.find((p) => p.key === statsPeriod)?.label || 'Total';
+
+        return (
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -3273,35 +3385,230 @@ export function AdminDashboard({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>{en ? 'Total Views' : 'Total Tampilan'}</span>
-                <BarChart3 className="w-4 h-4" />
+          {/* Period Filter & Active KPI Cards */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Calendar className="w-4 h-4 ml-accent-text" />
+                  <span>
+                    {en
+                      ? 'Visitor & Crawler Traffic by Time Window'
+                      : 'Statistik Kunjungan & Crawler per Periode'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {en
+                    ? 'Compare Today, Last 7 Days, Last 15 Days, This Month, and All-Time totals.'
+                    : 'Bandingkan statistik Hari Ini, 7 Hari Terakhir, 15 Hari Terakhir, Bulan Ini, dan Total keseluruhan.'}
+                </p>
               </div>
-              <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
-                {stats?.totalViews ?? 0}
-              </p>
-            </div>
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>{en ? 'Human Visitors' : 'Pengunjung Manusia'}</span>
-                <Users className="w-4 h-4 ml-accent-text" />
+
+              <div
+                className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-1"
+                role="tablist"
+                aria-label={en ? 'Traffic time period' : 'Periode waktu statistik'}
+              >
+                {periodDefinitions.map((p) => {
+                  const isActive = statsPeriod === p.key;
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => setStatsPeriod(p.key)}
+                      className={`px-2.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                        isActive
+                          ? 'ml-accent-bg shadow-2xs'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
               </div>
-              <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
-                {stats?.humanViews ?? 0}
-              </p>
             </div>
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>{en ? 'Crawler / Bot Visits' : 'Kunjungan Crawler / Bot'}</span>
-                <Bot className="w-4 h-4 text-amber-600" />
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>{en ? 'Total Views' : 'Total Tampilan'}</span>
+                  <BarChart3 className="w-4 h-4" />
+                </div>
+                <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                  {activePeriodViews.totalViews.toLocaleString()}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {activePeriodLabel}
+                </p>
               </div>
-              <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
-                {stats?.botViews ?? 0}
-              </p>
+              <div className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>{en ? 'Human Visitors' : 'Pengunjung Manusia'}</span>
+                  <Users className="w-4 h-4 ml-accent-text" />
+                </div>
+                <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                  {activePeriodViews.humanViews.toLocaleString()}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {activePeriodLabel}
+                </p>
+              </div>
+              <div className="p-4 sm:p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/60">
+                <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                  <span>{en ? 'Crawler / Bot Visits' : 'Kunjungan Crawler / Bot'}</span>
+                  <Bot className="w-4 h-4 text-amber-600" />
+                </div>
+                <p className="mt-2 text-2xl font-display font-bold text-slate-900 dark:text-white tabular-nums">
+                  {activePeriodViews.botViews.toLocaleString()}
+                </p>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  {activePeriodLabel}
+                </p>
+              </div>
             </div>
-          </div>
+
+            {/* 5-Period Comparison Grid (All Timeframes Visible Simultaneously) */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 pt-1">
+              {periodDefinitions.map((p) => {
+                const pStats = periodMap[p.key];
+                const isSelected = statsPeriod === p.key;
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => setStatsPeriod(p.key)}
+                    className={`text-left rounded-xl border p-3 transition-all tabular-nums ${
+                      isSelected
+                        ? 'border-[var(--ml-accent)] bg-slate-50 dark:bg-slate-950 ring-1 ring-[var(--ml-accent)]'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-display font-bold text-slate-700 dark:text-slate-200 truncate">
+                        {p.label}
+                      </span>
+                      {isSelected && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--ml-accent)] shrink-0" />
+                      )}
+                    </div>
+                    <p className="mt-1.5 text-lg font-display font-bold text-slate-900 dark:text-white leading-tight">
+                      {pStats.totalViews.toLocaleString()}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>
+                        {en ? 'Human:' : 'Manusia:'}{' '}
+                        <strong className="text-slate-700 dark:text-slate-200">
+                          {pStats.humanViews.toLocaleString()}
+                        </strong>
+                      </span>
+                      <span>
+                        Bot:{' '}
+                        <strong className="text-amber-700 dark:text-amber-400">
+                          {pStats.botViews.toLocaleString()}
+                        </strong>
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Total Agregat Konten Diterbitkan (Artikel & Kata) */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <BookOpen className="w-4 h-4 ml-accent-text" />
+                  <span>
+                    {en
+                      ? 'Published Content Aggregates (Articles & Words)'
+                      : 'Total Agregat Konten Diterbitkan (Artikel & Kata)'}
+                  </span>
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {en
+                    ? 'Total published articles and readable prose word count across Total, Today, Last 7 Days, Last 15 Days, and This Month (excludes drafts & Markdown syntax).'
+                    : 'Rekap jumlah artikel berstatus Terbit beserta jumlah kata yang diterbitkan untuk Total, Hari Ini, 7 Hari Terakhir, 15 Hari Terakhir, dan Bulan Ini (tidak menghitung draft & markup).'}
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-2 text-[11px] font-medium px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 tabular-nums">
+                <span>
+                  {en ? 'Published:' : 'Terbit:'}{' '}
+                  <strong>{publishedAggregates.total.articles.toLocaleString()}</strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Draft: <strong>{publishedAggregates.draftCount.toLocaleString()}</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {periodDefinitions.map((p) => {
+                const agg = publishedAggregates[p.key];
+                const avgWords =
+                  agg.articles > 0 ? Math.round(agg.words / agg.articles) : 0;
+                const isTotalCard = p.key === 'total';
+                return (
+                  <div
+                    key={p.key}
+                    className={`rounded-xl border p-4 flex flex-col justify-between gap-3 tabular-nums ${
+                      isTotalCard
+                        ? 'border-[var(--ml-accent)]/45 bg-slate-50/90 dark:bg-slate-950/80'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/45'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-display font-bold text-slate-800 dark:text-slate-100">
+                        {p.label}
+                      </span>
+                      <Type className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </div>
+
+                    <div className="space-y-2">
+                      <div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {en ? 'Published Articles' : 'Artikel Diterbitkan'}
+                        </p>
+                        <p className="text-xl font-display font-bold text-slate-900 dark:text-white leading-tight">
+                          {agg.articles.toLocaleString()}{' '}
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {en ? (agg.articles === 1 ? 'article' : 'articles') : 'artikel'}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {en ? 'Published Words' : 'Kata Diterbitkan'}
+                        </p>
+                        <p className="text-xl font-display font-bold ml-accent-text leading-tight">
+                          {agg.words.toLocaleString()}{' '}
+                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            {en ? (agg.words === 1 ? 'word' : 'words') : 'kata'}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                      {agg.articles > 0
+                        ? en
+                          ? `Avg. ${avgWords.toLocaleString()} words / article`
+                          : `Rata-rata ${avgWords.toLocaleString()} kata / artikel`
+                        : en
+                        ? 'No articles published in this window'
+                        : 'Belum ada artikel terbit di periode ini'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-5">
@@ -3375,7 +3682,8 @@ export function AdminDashboard({
             </section>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 3B: COMMENTS MODERATION & SEO VALUE GATE */}
       {tab === 'comments' && (

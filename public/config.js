@@ -19,6 +19,7 @@ window.DEVLOG_CONFIG = {
     "logoSloganLayout": "stacked-below",
     "logoSloganFont": "playfair-italic",
     "logoWordmarkMode": "dual-tone",
+    "readingFontPreset": "dewasa",
     "showHeroKicker": true,
     "heroKicker": "I built this note engine to cure my headaches—now it’s the one giving me them.",
     "heroStyle": "usa-university",
@@ -27,8 +28,20 @@ window.DEVLOG_CONFIG = {
     "heroAccentOverride": "#700505",
     "heroBgImageUrl": "",
     "notesPerPage": 5,
+    "articleTocLayout": "sidebar-right",
+    "showArticleToc": true,
+    "showInlineRelated": true,
+    "tagVisibilityRules": {
+      "arsitektur": {
+        "comments": "hide"
+      }
+    },
     "footerCopyright": "Pak Proyek",
     "footerWhatsapp": "+628986886061",
+    "frontpageSeoTitle": "PROYEK — Bahas arsitektur & cloudflare d1 & 6 Catatan Pilihan",
+    "frontpageOgTitle": "PROYEK: Dari \"Arsitektur Zero-Database\" hingga \"Cara Kerja Partial Client-Side…\"",
+    "frontpageSeoDescription": "Baca 6 catatan di PROYEK seputar arsitektur & cloudflare d1: Arsitektur Zero-Database, Cara Kerja Partial Client-Side…, & Auto-SEO, TechArticle JSON-LD…",
+    "frontpageSocialHook": "Lagi cari insight soal arsitektur & cloudflare d1? Mulai dari \"Arsitektur Zero-Database\", \"Cara Kerja Partial Client-Side…\", plus 4 catatan pilihan lain di PROYEK.",
     "bannerRotator": {
       "enabled": false,
       "rotationOrder": "sequential",
@@ -245,7 +258,7 @@ window.DEVLOG_CONFIG = {
     "imagesPath": "content/images"
   },
   "d1": {
-    "workerUrl": "https://roy-wikan-web-id.mbaktutuk.workers.dev"
+    "workerUrl": "https://api.wikan.web.id"
   },
   "admin": {
     "passwordHash": ""
@@ -261,6 +274,124 @@ window.DEVLOG_CONFIG = {
     "aboutBio": "Pak Proyek's mind log adalah publikasi catatan teknis, dokumentasi rekayasa perangkat lunak, serta arsip pengetahuan terbuka yang ditulis untuk membantu developer dan pembelajar teknologi memahami implementasi sistem secara praktis.",
     "contactNote": "Kami terbuka untuk masukan teknis, koreksi artikel, pertanyaan hak cipta, maupun kerja sama publikasi melalui email resmi di bawah ini.",
     "customPrivacyExtra": "",
-    "lastUpdated": "2026-12-08"
+    "lastUpdated": "2026-12-08",
+    "manualAds": {
+      "enabled": false,
+      "approvedByAdsense": false,
+      "topArticle": {
+        "enabled": false,
+        "slotId": "",
+        "format": "display-responsive",
+        "customHtml": ""
+      },
+      "midArticle": {
+        "enabled": false,
+        "slotId": "",
+        "format": "in-article",
+        "customHtml": ""
+      },
+      "bottomArticle": {
+        "enabled": false,
+        "slotId": "",
+        "format": "display-responsive",
+        "customHtml": ""
+      }
+    },
+    "heroArticleAd": {
+      "enabled": false,
+      "mode": "off",
+      "rotationOrder": "sequential",
+      "slotId": "",
+      "format": "display-responsive",
+      "customHtml": "",
+      "customLabel": "",
+      "customSlots": [
+        {
+          "id": 1,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 2,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 3,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 4,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 5,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 6,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 7,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 8,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 9,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        },
+        {
+          "id": 10,
+          "enabled": false,
+          "name": "",
+          "label": "",
+          "html": ""
+        }
+      ]
+    }
+  },
+  "comments": {
+    "enabled": true,
+    "moderationMode": "frozen",
+    "minChars": 40,
+    "minWords": 6,
+    "maxChars": 1200,
+    "maxCommentsPerHour": 3,
+    "strictSeoValueFilter": true,
+    "blockAllLinksAndContacts": true,
+    "includeInJsonLd": true,
+    "requireTurnstile": true,
+    "turnstileSiteKey": "",
+    "customBlockedWords": "",
+    "lockedSlugs": []
   }
 };

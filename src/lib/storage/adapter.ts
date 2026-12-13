@@ -23,6 +23,10 @@ import {
 import { createInitialSeedNotes } from '../seedNotes';
 import { generateRobotsTxt, generateSitemapXml } from '../seo';
 import { normalizeArticleVisibility } from '../articleVisibility';
+import {
+  computePeriodViewStatsFromLogs,
+  getStatsPeriodBoundaries,
+} from '../statsAggregates';
 
 const LOCAL_NOTES_KEY = 'mindlog_local_notes_v2';
 const LOCAL_IMAGES_KEY = 'devlog_local_images_v1';
@@ -895,14 +899,32 @@ export class StorageAdapter {
   }
 
   async getStats(notes: Note[]): Promise<VaultStats> {
+    const boundaries = getStatsPeriodBoundaries();
+
     if (this.isD1Configured && this.d1Token) {
-      const res = await fetch(`${this.config.d1.workerUrl}/api/stats`, {
+      const params = new URLSearchParams({
+        todayStart: boundaries.todayStartIso,
+        last7Start: boundaries.last7DaysStartIso,
+        last15Start: boundaries.last15DaysStartIso,
+        monthStart: boundaries.thisMonthStartIso,
+      });
+      const res = await fetch(`${this.config.d1.workerUrl}/api/stats?${params.toString()}`, {
         headers: {
           Authorization: `Bearer ${this.d1Token}`,
         },
       });
       if (res.ok) {
-        return (await res.json()) as VaultStats;
+        const data = (await res.json()) as VaultStats;
+        if (!data.periods) {
+          const fallbackPeriods = computePeriodViewStatsFromLogs(data.recentLogs || [], boundaries);
+          fallbackPeriods.total = {
+            totalViews: Number(data.totalViews || 0),
+            humanViews: Number(data.humanViews || 0),
+            botViews: Number(data.botViews || 0),
+          };
+          return { ...data, periods: fallbackPeriods };
+        }
+        return data;
       }
     }
 
@@ -942,11 +964,14 @@ export class StorageAdapter {
       noteMap.set(log.slug, nStat);
     }
 
+    const periods = computePeriodViewStatsFromLogs(logs, boundaries);
+
     return {
       source: 'local-session',
       totalViews: logs.length,
       humanViews,
       botViews,
+      periods,
       crawlers: Array.from(crawlerMap.entries())
         .map(([botName, v]) => ({ botName, ...v }))
         .sort((a, b) => b.count - a.count),
