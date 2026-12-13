@@ -1,6 +1,7 @@
 import type {
   HeroFontId,
   HeroStyleId,
+  StaticHeroStyleId,
   ThemeBackgroundMode,
   ThemePaletteId,
 } from '../types/note';
@@ -328,7 +329,8 @@ export function resolveHeroFontFamily(heroFont: HeroFontId | undefined, heroStyl
     if (found) return found.cssFamily;
   }
 
-  switch (heroStyle) {
+  const effectiveStyle = resolveEffectiveHeroStyle(heroStyle);
+  switch (effectiveStyle) {
     case 'editorial-serif-boxed':
       return 'var(--font-fraunces)';
     case 'photo-overlay-editorial':
@@ -419,6 +421,19 @@ export const HERO_STYLE_OPTIONS: HeroStyleDefinition[] = [
     tagEn: 'Default',
     supportsHighlight: false,
     supportsPhoto: false,
+  },
+  {
+    id: 'rotate-hourly',
+    nameId: 'Rotasi Otomatis Setiap 1 Jam (Semua Gaya)',
+    nameEn: 'Auto-Rotate Every 1 Hour (All Styles)',
+    summaryId:
+      'Merotasi seluruh variasi gaya kalimat hero yang tersedia secara bergantian otomatis setiap 1 jam.',
+    summaryEn:
+      'Automatically rotates through every available hero sentence style once every hour.',
+    tagId: 'Rotasi 1 Jam',
+    tagEn: 'Hourly',
+    supportsHighlight: true,
+    supportsPhoto: true,
   },
   {
     id: 'editorial-serif-boxed',
@@ -876,6 +891,45 @@ export const HERO_STYLE_OPTIONS: HeroStyleDefinition[] = [
     supportsPhoto: false,
   },
 ];
+
+export const ROTATABLE_HERO_STYLE_OPTIONS: HeroStyleDefinition[] = HERO_STYLE_OPTIONS.filter(
+  (o) => o.id !== 'rotate-hourly'
+);
+
+const ONE_HOUR_MS = 3_600_000;
+
+export function getHourlyHeroBucket(nowMs = Date.now()): number {
+  return Math.floor(nowMs / ONE_HOUR_MS);
+}
+
+export function getMsUntilNextHour(nowMs = Date.now()): number {
+  const remainder = ((nowMs % ONE_HOUR_MS) + ONE_HOUR_MS) % ONE_HOUR_MS;
+  return Math.max(1000, ONE_HOUR_MS - remainder + 100);
+}
+
+export function getHourlyRotatedHeroStyleDefinition(nowMs = Date.now()): HeroStyleDefinition {
+  const list = ROTATABLE_HERO_STYLE_OPTIONS;
+  const bucket = getHourlyHeroBucket(nowMs);
+  const idx = ((bucket % list.length) + list.length) % list.length;
+  return list[idx] || HERO_STYLE_OPTIONS[0];
+}
+
+export function getNextHourlyRotatedHeroStyleDefinition(nowMs = Date.now()): HeroStyleDefinition {
+  return getHourlyRotatedHeroStyleDefinition(nowMs + ONE_HOUR_MS);
+}
+
+export function resolveEffectiveHeroStyle(
+  heroStyle: HeroStyleId | undefined,
+  nowMs = Date.now()
+): StaticHeroStyleId {
+  if (heroStyle === 'rotate-hourly') {
+    return getHourlyRotatedHeroStyleDefinition(nowMs).id as StaticHeroStyleId;
+  }
+  if (heroStyle && HERO_STYLE_OPTIONS.some((o) => o.id === heroStyle)) {
+    return heroStyle as StaticHeroStyleId;
+  }
+  return 'default';
+}
 
 export function isValidHeroStyle(val: unknown): val is HeroStyleId {
   return typeof val === 'string' && HERO_STYLE_OPTIONS.some((o) => o.id === val);

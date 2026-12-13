@@ -8,6 +8,7 @@ import {
   splitHeroHighlight,
 } from '../lib/heroThemes';
 import { isEnglishLang } from '../lib/i18n';
+import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { HeroFontId, HeroStyleId, SiteLanguage, ThemePaletteId } from '../types/note';
 import { renderExtraHeroTheme } from './HeroExtraThemes';
 
@@ -47,7 +48,7 @@ export function HeroSection({
   description,
   kickerText,
   showKicker,
-  heroStyle,
+  heroStyle: rawHeroStyle,
   heroFont = 'auto',
   heroHighlight,
   heroAccentOverride,
@@ -66,6 +67,7 @@ export function HeroSection({
   searchSlot,
   compactMobile = false,
 }: HeroSectionProps) {
+  const heroStyle = useResolvedHeroStyle(rawHeroStyle);
   const [photoFailed, setPhotoFailed] = useState(false);
   const en = isEnglishLang(language);
 

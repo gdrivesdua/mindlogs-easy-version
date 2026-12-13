@@ -1,5 +1,6 @@
 import {
   Check,
+  Clock,
   Monitor,
   Moon,
   Palette,
@@ -13,13 +14,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   HERO_FONT_OPTIONS,
   HERO_STYLE_OPTIONS,
+  ROTATABLE_HERO_STYLE_OPTIONS,
   generateHarmonizedHeroPalette,
+  getNextHourlyRotatedHeroStyleDefinition,
   normalizeHexColor,
 } from '../lib/heroThemes';
 import { isEnglishLang } from '../lib/i18n';
 import { compressImageToWebP } from '../lib/imageCompressor';
 import { THEME_PALETTES } from '../lib/palettes';
 import type { StorageAdapter } from '../lib/storage/adapter';
+import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { DevLogConfig, HeroFontId, HeroStyleId } from '../types/note';
 import { HeroSection } from './HeroSection';
 
@@ -523,6 +527,30 @@ function HeroStyleMiniDiagram({
           <rect x="57" y="11" width="23" height="4.5" rx="0.5" fill="#1C1917" />
         </svg>
       );
+    case 'rotate-hourly':
+      return (
+        <svg viewBox="0 0 88 44" className="w-full h-10" fill="none" aria-hidden="true">
+          <rect
+            x="2"
+            y="2"
+            width="84"
+            height="40"
+            rx="5"
+            fill={primary}
+            fillOpacity="0.08"
+            stroke={primary}
+            strokeOpacity="0.4"
+            strokeDasharray="3 2"
+          />
+          <circle cx="22" cy="22" r="10.5" fill={primary} fillOpacity="0.14" stroke={primary} strokeWidth="1.5" />
+          <path d="M22 16.5V22L25.5 24.2" stroke={secondary} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M13 15.5A11.5 11.5 0 0 1 28.5 12" stroke={secondary} strokeWidth="1.3" strokeLinecap="round" />
+          <path d="M27.5 9.8L29.2 12.2L26.5 13.1" stroke={secondary} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="39" y="11" width="38" height="5" rx="1.5" fill="currentColor" fillOpacity="0.85" />
+          <rect x="39" y="19" width="28" height="5" rx="1.5" fill={secondary} />
+          <rect x="39" y="27" width="34" height="3.5" rx="1.5" fill="currentColor" fillOpacity="0.35" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 88 44" className="w-full h-10" fill="none" aria-hidden="true">
@@ -556,9 +584,17 @@ export function HeroCustomizer({
   }, [isDark]);
 
   const activeStyle: HeroStyleId = site.heroStyle || 'default';
+  const effectivePreviewStyle = useResolvedHeroStyle(activeStyle);
+  const isHourlyRotation = activeStyle === 'rotate-hourly';
   const activeFont: HeroFontId = site.heroFont || 'auto';
   const activeStyleMeta =
     HERO_STYLE_OPTIONS.find((o) => o.id === activeStyle) || HERO_STYLE_OPTIONS[0];
+  const effectiveStyleMeta =
+    HERO_STYLE_OPTIONS.find((o) => o.id === effectivePreviewStyle) || HERO_STYLE_OPTIONS[0];
+  const nextHourlyStyleMeta = useMemo(
+    () => getNextHourlyRotatedHeroStyleDefinition(Date.now()),
+    [effectivePreviewStyle]
+  );
 
   const harmonized = useMemo(
     () =>
@@ -625,7 +661,7 @@ export function HeroCustomizer({
     }`;
 
   const previewSearchSlot =
-    activeStyle === 'gradient-backdrop-search' ? (
+    effectivePreviewStyle === 'gradient-backdrop-search' ? (
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pointer-events-none">
         <div className="flex-1 flex items-center justify-between rounded-xl bg-white text-slate-500 overflow-hidden shadow-sm">
           <div className="flex items-center gap-2.5 px-3.5 py-2.5 text-xs">
@@ -744,7 +780,13 @@ export function HeroCustomizer({
               ·
             </span>
             <span className="text-slate-500 dark:text-slate-400 font-normal">
-              {en ? activeStyleMeta.nameEn : activeStyleMeta.nameId}
+              {isHourlyRotation
+                ? `${en ? activeStyleMeta.nameEn : activeStyleMeta.nameId} · ${
+                    en ? 'Active this hour:' : 'Jam ini:'
+                  } ${en ? effectiveStyleMeta.nameEn : effectiveStyleMeta.nameId}`
+                : en
+                ? activeStyleMeta.nameEn
+                : activeStyleMeta.nameId}
             </span>
           </div>
 
@@ -822,7 +864,7 @@ export function HeroCustomizer({
               description={site.description}
               kickerText={resolvedPreviewKicker}
               showKicker={site.showHeroKicker !== false}
-              heroStyle={activeStyle}
+              heroStyle={effectivePreviewStyle}
               heroFont={activeFont}
               heroHighlight={site.heroHighlight}
               heroAccentOverride={site.heroAccentOverride}
@@ -875,6 +917,23 @@ export function HeroCustomizer({
             <span>↑ {en ? 'Preview' : 'Pratinjau'}</span>
           </button>
         </div>
+        {isHourlyRotation && (
+          <div className="rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/90 dark:bg-emerald-950/30 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-emerald-950 dark:text-emerald-100">
+            <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5 leading-relaxed">
+              <p className="font-semibold">
+                {en
+                  ? `Hourly Auto-Rotation Active (${ROTATABLE_HERO_STYLE_OPTIONS.length} styles in cycle)`
+                  : `Rotasi Otomatis Setiap 1 Jam Aktif (${ROTATABLE_HERO_STYLE_OPTIONS.length} gaya bergilir)`}
+              </p>
+              <p className="text-[11px] text-emerald-800 dark:text-emerald-200/90">
+                {en
+                  ? `Active this hour: "${effectiveStyleMeta.nameEn}" · Next hour: "${nextHourlyStyleMeta.nameEn}"`
+                  : `Gaya aktif jam ini: "${effectiveStyleMeta.nameId}" · Jam berikutnya: "${nextHourlyStyleMeta.nameId}"`}
+              </p>
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-2 lg:gap-2.5">
           {HERO_STYLE_OPTIONS.map((opt) => {
             const selected = activeStyle === opt.id;
@@ -1107,7 +1166,7 @@ export function HeroCustomizer({
       </div>
 
       {/* KONFIGURASI KHUSUS PHOTO-OVERLAY EDITORIAL */}
-      {activeStyle === 'photo-overlay-editorial' && (
+      {(activeStyle === 'photo-overlay-editorial' || isHourlyRotation) && (
         <div
           className={
             !compact

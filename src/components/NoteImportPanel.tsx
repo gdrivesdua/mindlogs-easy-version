@@ -1021,8 +1021,16 @@ export const NoteImportPanel: React.FC<NoteImportPanelProps> = ({
           <div className="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
               {en
-                ? `Active Hero Theme: "${siteConfig.heroStyle}" · Font: "${siteConfig.heroFont}" · Author: "${defaultAuthor || siteConfig.author}"`
-                : `Tema Hero Aktif: "${siteConfig.heroStyle}" · Font: "${siteConfig.heroFont}" · Penulis: "${defaultAuthor || siteConfig.author}"`}
+                ? `Active Hero Theme: "${
+                    siteConfig.heroStyle === 'rotate-hourly'
+                      ? 'Auto-Rotate Every 1 Hour'
+                      : siteConfig.heroStyle
+                  }" · Font: "${siteConfig.heroFont}" · Author: "${defaultAuthor || siteConfig.author}"`
+                : `Tema Hero Aktif: "${
+                    siteConfig.heroStyle === 'rotate-hourly'
+                      ? 'Rotasi Otomatis Setiap 1 Jam'
+                      : siteConfig.heroStyle
+                  }" · Font: "${siteConfig.heroFont}" · Penulis: "${defaultAuthor || siteConfig.author}"`}
             </p>
 
             <button

@@ -1,6 +1,7 @@
 import {
   generateHarmonizedHeroPalette,
   getContrastRatio,
+  resolveEffectiveHeroStyle,
   resolveHeroFontFamily,
 } from './heroThemes';
 import { isEnglishLang, normalizeSiteLanguage } from './i18n';
@@ -317,7 +318,8 @@ function resolveCoverThemeSpec(
     crest: 'dots',
   };
 
-  switch (heroStyle) {
+  const effectiveHeroStyle = resolveEffectiveHeroStyle(heroStyle);
+  switch (effectiveHeroStyle) {
     case 'editorial-serif-boxed':
       return {
         ...spec,
@@ -1507,7 +1509,8 @@ export async function generateHeroSquareCover(
   const CONTENT_W = SIZE - PAD * 2;
   const en = isEnglishLang(input.language);
 
-  const fontVar = resolveHeroFontFamily(input.heroFont || 'auto', input.heroStyle);
+  const effectiveHeroStyle = resolveEffectiveHeroStyle(input.heroStyle);
+  const fontVar = resolveHeroFontFamily(input.heroFont || 'auto', effectiveHeroStyle);
   const fontInfo = CSS_VAR_TO_FONT_STACK[fontVar] || CSS_VAR_TO_FONT_STACK['var(--font-display)'];
   const uiSansFont = '"Plus Jakarta Sans", "DM Sans", system-ui, sans-serif';
   const uiMonoFont = '"JetBrains Mono", ui-monospace, monospace';
@@ -1539,7 +1542,7 @@ export async function generateHeroSquareCover(
   ctx.scale(scale, scale);
 
   const spec = resolveCoverThemeSpec(
-    input.heroStyle,
+    effectiveHeroStyle,
     input.paletteId,
     input.bgMode,
     input.heroAccentOverride
@@ -1558,7 +1561,7 @@ export async function generateHeroSquareCover(
   ctx.fillRect(0, 0, SIZE, SIZE);
 
   // Subtle ambient glow for vivid/editorial themes
-  if (input.heroStyle === 'photo-overlay-editorial' || input.heroStyle === 'gradient-backdrop-search') {
+  if (effectiveHeroStyle === 'photo-overlay-editorial' || effectiveHeroStyle === 'gradient-backdrop-search') {
     const glow = ctx.createRadialGradient(SIZE * 0.8, SIZE * 0.2, 40, SIZE * 0.8, SIZE * 0.2, 520);
     glow.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
     glow.addColorStop(1, 'rgba(255, 255, 255, 0)');
@@ -1575,7 +1578,7 @@ export async function generateHeroSquareCover(
   }
 
   // 3. Outer & Optional Inner Double-Rule Frame
-  if (input.heroStyle !== 'terminal') {
+  if (effectiveHeroStyle !== 'terminal') {
     ctx.strokeStyle = spec.frameBorderColor;
     ctx.lineWidth = 3;
     drawRoundedRect(ctx, 28, Math.max(28, ribbonY + 20), SIZE - 56, SIZE - Math.max(56, ribbonY + 48), 28);
@@ -1593,7 +1596,7 @@ export async function generateHeroSquareCover(
   drawCrestDecor(ctx, spec, SIZE, PAD);
 
   // 5. Top Header Metadata Strip (Brand Badge + Tags)
-  const headerY = input.heroStyle === 'terminal' ? 116 : Math.max(PAD + 20, ribbonY + 64);
+  const headerY = effectiveHeroStyle === 'terminal' ? 116 : Math.max(PAD + 20, ribbonY + 64);
   const rawBadge =
     input.badgeTextOverride?.trim() ||
     (input.isFrontpage
@@ -1650,7 +1653,7 @@ export async function generateHeroSquareCover(
     fontInfo.stack,
     titleMaxW,
     4,
-    Boolean(fontInfo.uppercase || input.heroStyle === 'bold-display-block')
+    Boolean(fontInfo.uppercase || effectiveHeroStyle === 'bold-display-block')
   );
 
   const totalTitleH = fitted.lines.length * fitted.lineHeight;

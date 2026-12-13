@@ -7,6 +7,7 @@ import {
 import { isEnglishLang } from '../lib/i18n';
 import type { ArticleTocItem } from '../lib/markdown';
 import { resolveReadingFontPreset } from '../lib/readingTypography';
+import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type {
   HeroFontId,
   HeroStyleId,
@@ -812,7 +813,7 @@ function resolveMiniHeroTocSkin(
 
 export function ArticleTocCard({
   items,
-  heroStyle,
+  heroStyle: rawHeroStyle,
   heroFont = 'auto',
   heroAccentOverride,
   paletteId,
@@ -823,6 +824,7 @@ export function ArticleTocCard({
   onScrollTop,
   onScrollBottom,
 }: ArticleTocCardProps) {
+  const heroStyle = useResolvedHeroStyle(rawHeroStyle);
   const [collapsed, setCollapsed] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(items[0]?.id ?? null);
   const listRef = useRef<HTMLOListElement | null>(null);

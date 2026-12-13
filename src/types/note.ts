@@ -96,6 +96,7 @@ export interface BannerRotatorConfig {
 
 export type HeroStyleId =
   | 'default'
+  | 'rotate-hourly'
   | 'editorial-serif-boxed'
   | 'photo-overlay-editorial'
   | 'split-typography-art'
@@ -131,6 +132,8 @@ export type HeroStyleId =
   | 'terminal'
   | 'hacker'
   | 'jepang-minimalis';
+
+export type StaticHeroStyleId = Exclude<HeroStyleId, 'rotate-hourly'>;
 
 export type HeroFontId =
   | 'auto'

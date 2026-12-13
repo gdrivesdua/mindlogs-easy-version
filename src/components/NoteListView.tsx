@@ -10,6 +10,7 @@ import {
   resolveSitePathPrefix,
   resolveTagHubDescription,
 } from '../lib/seo';
+import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { DevLogConfig, Note } from '../types/note';
 import { HeroSection } from './HeroSection';
 
@@ -332,7 +333,8 @@ export function NoteListView({
         : 'Enkripsi Parsial AES-GCM · Auto-SEO JSON-LD'
     }`;
 
-  const isIntegratedSearchHero = config.site.heroStyle === 'gradient-backdrop-search';
+  const effectiveHeroStyle = useResolvedHeroStyle(config.site.heroStyle || 'default');
+  const isIntegratedSearchHero = effectiveHeroStyle === 'gradient-backdrop-search';
 
   const searchToolbarContent = (
     <div className="space-y-4">
@@ -411,7 +413,7 @@ export function NoteListView({
         description={config.site.description}
         kickerText={resolvedKickerText}
         showKicker={config.site.showHeroKicker !== false}
-        heroStyle={config.site.heroStyle || 'default'}
+        heroStyle={effectiveHeroStyle}
         heroFont={config.site.heroFont || 'auto'}
         heroHighlight={config.site.heroHighlight}
         heroAccentOverride={config.site.heroAccentOverride}
