@@ -1,4 +1,5 @@
 import type { DevLogConfig, Note } from '../types/note';
+import { resolveArticleVisibility } from './articleVisibility';
 import { syncFaviconInHead } from './faviconGenerator';
 import { computeFrontpageCoverSignature } from './frontpageCoverManager';
 import { getOgLocale, getShortLangCode, isEnglishLang, normalizeSiteLanguage } from './i18n';
@@ -574,6 +575,7 @@ export function applyAutoSeo(
   let jsonLd: Record<string, unknown>;
 
   if (note) {
+    const articleVis = resolveArticleVisibility(config, note);
     const thumb = resolveAbsoluteImageUrl(extractNoteThumbnail(note), baseUrl, d1WorkerUrl);
     const tocItems = extractPublicTocItemsFromNote(note.contentMd, note.title);
     const headingItems = tocItems.filter((item) => !item.isQuote && item.tag !== 'li');
@@ -582,11 +584,13 @@ export function applyAutoSeo(
       .slice(0, 10)
       .map((item) => item.text);
 
-    const webPageParts = tocItems.slice(0, 25).map((item) => ({
-      '@type': 'WebPageElement',
-      name: item.text,
-      url: `${canonicalUrl}#${item.id}`,
-    }));
+    const webPageParts = articleVis.toc
+      ? tocItems.slice(0, 25).map((item) => ({
+          '@type': 'WebPageElement',
+          name: item.text,
+          url: `${canonicalUrl}#${item.id}`,
+        }))
+      : [];
 
     const preloadedCommentsState =
       typeof window !== 'undefined' &&
@@ -594,7 +598,7 @@ export function applyAutoSeo(
       window.__DEVLOG_INITIAL_COMMENTS__.slug === note.slug
         ? window.__DEVLOG_INITIAL_COMMENTS__
         : null;
-    const includeCommentsLd = config.comments?.includeInJsonLd !== false;
+    const includeCommentsLd = articleVis.comments && config.comments?.includeInJsonLd !== false;
     const schemaCommentNodes =
       includeCommentsLd && preloadedCommentsState && Array.isArray(preloadedCommentsState.comments)
         ? preloadedCommentsState.comments.slice(0, 15).map((c) => ({

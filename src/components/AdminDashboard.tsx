@@ -37,14 +37,23 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DEFAULT_COMMENTS_CONFIG,
   buildWaMeUrl,
   clearRuntimeConfigOverride,
   exportConfigJsContent,
   exportD1BootstrapConfigJsContent,
   formatFooterCopyright,
+  normalizeCommentsConfig,
   saveRuntimeConfigOverride,
   syncWorkspaceConfigJs,
 } from '../lib/config';
+import {
+  hasCustomVisibilityOverride,
+  normalizeArticleVisibility,
+  normalizeTagKey,
+  normalizeTagVisibilityRulesMap,
+  type VisibilityFeatureKey,
+} from '../lib/articleVisibility';
 import { hashAdminPassphrase } from '../lib/crypto';
 import {
   convertUploadedFileToFaviconIco,
@@ -84,6 +93,7 @@ import {
 import type { StorageAdapter } from '../lib/storage/adapter';
 import type {
   AdminSession,
+  ArticleFeatureVisibility,
   ArticleTocLayoutMode,
   CommentsConfig,
   DevLogConfig,
@@ -93,6 +103,7 @@ import type {
   ThemeBackgroundMode,
   ThemePaletteId,
   VaultStats,
+  VisibilityRuleMode,
 } from '../types/note';
 import { AdSenseComplianceTab } from './AdSenseComplianceTab';
 import { AdminFloatingMenu } from './AdminFloatingMenu';
@@ -248,6 +259,7 @@ export function AdminDashboard({
   const [mobileAdvMenuOpen, setMobileAdvMenuOpen] = useState(false);
   const [selectedHubTag, setSelectedHubTag] = useState<string>('');
   const [customHubTagInput, setCustomHubTagInput] = useState<string>('');
+  const [customVisTagInput, setCustomVisTagInput] = useState<string>('');
   const [copiedHubPromptInfo, setCopiedHubPromptInfo] = useState<{
     tag: string;
     articleCount: number;
@@ -731,6 +743,7 @@ export function AdminDashboard({
       d1: config.d1,
       admin: config.admin,
       adsense: config.adsense,
+      comments: config.comments,
     }));
   }, [config]);
 
@@ -1643,22 +1656,63 @@ export function AdminDashboard({
       }
     }
     const savedDescs = cfgDraft.site.tagDescriptions || {};
-    for (const k of Object.keys(savedDescs)) {
-      const key = k.trim().replace(/^#+/, '').toLowerCase();
-      if (key && !tagCountMap.has(key)) {
-        tagCountMap.set(key, 0);
-      }
-    }
-    const hubRows = Array.from(tagCountMap.entries())
+    const savedVisRules = normalizeTagVisibilityRulesMap(cfgDraft.site.tagVisibilityRules);
+    const allTagEntries = Array.from(tagCountMap.entries());
+    const belowMinCount = allTagEntries.filter(([, count]) => count < TAG_INDEX_MIN_NOTES).length;
+    const hubRows = allTagEntries
+      .filter(([, count]) => count >= TAG_INDEX_MIN_NOTES)
       .map(([tag, count]) => ({
         tag,
         count,
         hasDesc: Boolean(String(savedDescs[tag] || '').trim()),
+        hasVisRule: hasCustomVisibilityOverride(savedVisRules[tag]),
       }))
       .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 
+    const belowMinTags = allTagEntries
+      .filter(([tag, count]) => count < TAG_INDEX_MIN_NOTES && !savedVisRules[tag])
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+
+    const visibilityRuleTagKeys = Array.from(
+      new Set([
+        ...hubRows.map((r) => r.tag),
+        ...Object.keys(savedVisRules),
+      ])
+    ).sort((a, b) => {
+      const aEligible = (tagCountMap.get(a) || 0) >= TAG_INDEX_MIN_NOTES ? 1 : 0;
+      const bEligible = (tagCountMap.get(b) || 0) >= TAG_INDEX_MIN_NOTES ? 1 : 0;
+      if (aEligible !== bEligible) return bEligible - aEligible;
+      return (tagCountMap.get(b) || 0) - (tagCountMap.get(a) || 0) || a.localeCompare(b);
+    });
+
+    const updateTagVisibilityRule = (
+      tagKey: string,
+      feature: VisibilityFeatureKey,
+      mode: VisibilityRuleMode
+    ) => {
+      const cleanKey = normalizeTagKey(tagKey);
+      if (!cleanKey) return;
+      const nextRules: Record<string, ArticleFeatureVisibility> = {
+        ...normalizeTagVisibilityRulesMap(cfgDraft.site.tagVisibilityRules),
+      };
+      const currentEntry: ArticleFeatureVisibility = { ...(nextRules[cleanKey] || {}) };
+      if (mode === 'inherit') {
+        delete currentEntry[feature];
+      } else {
+        currentEntry[feature] = mode;
+      }
+      const cleanedEntry = normalizeArticleVisibility(currentEntry);
+      if (cleanedEntry) {
+        nextRules[cleanKey] = cleanedEntry;
+      } else {
+        delete nextRules[cleanKey];
+      }
+      handleLiveSiteAppearance({ tagVisibilityRules: nextRules }, { immediateRemote: true });
+    };
+
     const activeHubTag =
-      selectedHubTag && tagCountMap.has(selectedHubTag)
+      selectedHubTag && hubRows.some((r) => r.tag === selectedHubTag)
         ? selectedHubTag
         : hubRows[0]?.tag || '';
     const activeHubCount = activeHubTag ? tagCountMap.get(activeHubTag) || 0 : 0;
@@ -1792,15 +1846,18 @@ export function AdminDashboard({
         {hubRows.length === 0 ? (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {en
-              ? 'No published tags yet. Publish notes with tags first, or add a topic key below.'
-              : 'Belum ada tag pada catatan terbit. Publikasikan catatan bertag terlebih dahulu atau tambahkan tag di bawah.'}
+              ? `No tags have reached the minimum of ${TAG_INDEX_MIN_NOTES} published articles yet${
+                  belowMinCount > 0 ? ` (${belowMinCount} tags below minimum are hidden)` : ''
+                }. Eligible tags will appear here automatically once they have at least ${TAG_INDEX_MIN_NOTES} published articles.`
+              : `Belum ada tag yang memenuhi syarat minimal ${TAG_INDEX_MIN_NOTES} artikel terbit${
+                  belowMinCount > 0 ? ` (${belowMinCount} tag di bawah batas minimal disembunyikan)` : ''
+                }. Tag akan otomatis muncul di sini setelah memiliki minimal ${TAG_INDEX_MIN_NOTES} artikel terbit.`}
           </p>
         ) : (
           <div className="space-y-2">
             <div className="flex flex-wrap gap-2">
               {hubRows.map((row) => {
                 const isSelected = row.tag === activeHubTag;
-                const isIndexable = row.count >= TAG_INDEX_MIN_NOTES;
                 const isJustCopied =
                   copiedHubPromptInfo?.tag === row.tag && row.tag === activeHubTag;
                 return (
@@ -1808,11 +1865,9 @@ export function AdminDashboard({
                     key={row.tag}
                     type="button"
                     title={
-                      row.count > 0
-                        ? en
-                          ? `Select #${row.tag} & copy AI prompt (${row.count} articles × 3 random sentences)`
-                          : `Pilih #${row.tag} & salin prompt AI (${row.count} artikel × 3 kalimat acak) ke clipboard`
-                        : undefined
+                      en
+                        ? `Select #${row.tag} & copy AI prompt (${row.count} articles × 3 random sentences)`
+                        : `Pilih #${row.tag} & salin prompt AI (${row.count} artikel × 3 kalimat acak) ke clipboard`
                     }
                     onClick={() => void buildAndCopyTopicPrompt(row.tag)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
@@ -1823,15 +1878,19 @@ export function AdminDashboard({
                   >
                     <span>#{row.tag}</span>
                     <span className="tabular-nums text-[11px] opacity-75">({row.count})</span>
-                    <span
-                      className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
-                        isIndexable
-                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                      }`}
-                    >
-                      {isIndexable ? 'index' : 'noindex'}
+                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      index
                     </span>
+                    {row.hasVisRule && (
+                      <span
+                        title={
+                          en
+                            ? 'Custom visibility rule active on this tag'
+                            : 'Aturan visibilitas khusus aktif pada tag ini'
+                        }
+                        className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                      />
+                    )}
                     {isJustCopied ? (
                       <Copy className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
                     ) : (
@@ -1843,6 +1902,14 @@ export function AdminDashboard({
                 );
               })}
             </div>
+
+            {belowMinCount > 0 && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {en
+                  ? `${belowMinCount} tags with fewer than ${TAG_INDEX_MIN_NOTES} published articles are hidden until they meet the minimum.`
+                  : `${belowMinCount} tag dengan kurang dari ${TAG_INDEX_MIN_NOTES} artikel belum ditampilkan hingga memenuhi syarat minimal.`}
+              </p>
+            )}
 
             {copiedHubPromptInfo && copiedHubPromptInfo.tag === activeHubTag && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-300/80 dark:border-emerald-700/60 bg-emerald-50/90 dark:bg-emerald-950/35 px-3 py-2 text-xs text-emerald-900 dark:text-emerald-200">
@@ -1865,31 +1932,42 @@ export function AdminDashboard({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            type="text"
-            value={customHubTagInput}
-            onChange={(e) => setCustomHubTagInput(e.target.value)}
-            placeholder={
-              en
-                ? 'Or type tag name (e.g. parenting-digital)...'
-                : 'Atau ketik nama tag (misal: parenting-digital)...'
-            }
-            className="flex-1 min-w-[200px] px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
-          <button
-            type="button"
-            onClick={() => {
-              const clean = customHubTagInput.trim().replace(/^#+/, '').toLowerCase();
-              if (!clean) return;
-              void buildAndCopyTopicPrompt(clean);
-              setCustomHubTagInput('');
-            }}
-            className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            {en ? 'Edit Topic Intro' : 'Atur Pengantar Topik'}
-          </button>
-        </div>
+        {hubRows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={customHubTagInput}
+              onChange={(e) => setCustomHubTagInput(e.target.value)}
+              placeholder={
+                en
+                  ? 'Jump to eligible tag (e.g. parenting-digital)...'
+                  : 'Cari/pilih tag memenuhi syarat (misal: parenting-digital)...'
+              }
+              className="flex-1 min-w-[200px] px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const clean = customHubTagInput.trim().replace(/^#+/, '').toLowerCase();
+                if (!clean) return;
+                const count = tagCountMap.get(clean) || 0;
+                if (count < TAG_INDEX_MIN_NOTES) {
+                  setStatusMessage(
+                    en
+                      ? `Tag #${clean} currently has ${count} published article(s) — needs at least ${TAG_INDEX_MIN_NOTES} articles first.`
+                      : `Tag #${clean} baru memiliki ${count} artikel terbit — butuh minimal ${TAG_INDEX_MIN_NOTES} artikel terlebih dahulu.`
+                  );
+                  return;
+                }
+                void buildAndCopyTopicPrompt(clean);
+                setCustomHubTagInput('');
+              }}
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {en ? 'Edit Topic Intro' : 'Atur Pengantar Topik'}
+            </button>
+          </div>
+        )}
 
         {activeHubTag && (
           <div className="space-y-3 rounded-lg border border-amber-200/80 dark:border-amber-800/50 bg-white/85 dark:bg-slate-900/60 p-4">
@@ -1963,6 +2041,145 @@ export function AdminDashboard({
             </div>
           </div>
         )}
+
+        {/* Kontrol Visibilitas Modular per Tag (Prioritas 2) */}
+        <div className="rounded-lg border border-amber-200/80 dark:border-amber-800/50 bg-white/90 dark:bg-slate-900/70 p-4 space-y-3">
+          <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-200/80 dark:border-slate-800">
+            <div>
+              <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Per-Tag Feature Visibility Rules (Priority 2)'
+                  : 'Aturan Visibilitas Fitur per Tag (Prioritas 2)'}
+              </h4>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
+                {en
+                  ? 'Overrides Global settings when an article leaves its own visibility on Default. If an article has multiple tags and any tag is set to Force Hide, the feature stays hidden.'
+                  : 'Berlaku jika artikel memakai setelan Default. Jika artikel memiliki beberapa tag dan salah satu tag disetel Paksa Nonaktif, fitur tersebut disembunyikan.'}
+              </p>
+            </div>
+          </div>
+
+          {belowMinTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label={
+                  en
+                    ? 'Add visibility rule for a tag below 3 articles'
+                    : 'Tambah aturan visibilitas untuk tag di bawah 3 artikel'
+                }
+                value={customVisTagInput}
+                onChange={(e) => setCustomVisTagInput(e.target.value)}
+                className="flex-1 min-w-[200px] px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              >
+                <option value="">
+                  {en
+                    ? `Add rule for another tag (< ${TAG_INDEX_MIN_NOTES} articles)...`
+                    : `Tambah aturan untuk tag lain (< ${TAG_INDEX_MIN_NOTES} artikel)...`}
+                </option>
+                {belowMinTags.map((t) => (
+                  <option key={t.tag} value={t.tag}>
+                    #{t.tag} ({t.count})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!customVisTagInput}
+                onClick={() => {
+                  if (!customVisTagInput) return;
+                  updateTagVisibilityRule(customVisTagInput, 'comments', 'hide');
+                  setCustomVisTagInput('');
+                }}
+                className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+              >
+                {en ? 'Add Tag Rule' : 'Tambah Aturan Tag'}
+              </button>
+            </div>
+          )}
+
+          {visibilityRuleTagKeys.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {en
+                ? 'No eligible tags yet. Select a tag above once articles are published.'
+                : 'Belum ada tag yang tersedia untuk dikonfigurasi.'}
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-200/80 dark:divide-slate-800">
+              {visibilityRuleTagKeys.map((tagKey) => {
+                const count = tagCountMap.get(tagKey) || 0;
+                const rule = savedVisRules[tagKey] || {};
+                const features: Array<{
+                  key: VisibilityFeatureKey;
+                  label: string;
+                }> = [
+                  { key: 'comments', label: en ? 'Comments' : 'Komentar' },
+                  { key: 'toc', label: en ? 'TOC' : 'Daftar Isi (TOC)' },
+                  { key: 'related', label: en ? 'Read Also' : '"Baca Juga"' },
+                ];
+                return (
+                  <div
+                    key={tagKey}
+                    className="py-3 first:pt-1 last:pb-1 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2 min-w-[140px]">
+                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        #{tagKey}
+                      </span>
+                      <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        ({count})
+                      </span>
+                      {hasCustomVisibilityOverride(rule) && (
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                          {en ? 'Custom' : 'Kustom'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 max-w-2xl">
+                      {features.map((feat) => {
+                        const mode: VisibilityRuleMode = rule[feat.key] || 'inherit';
+                        return (
+                          <label key={feat.key} className="block space-y-1">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                              {feat.label}
+                            </span>
+                            <select
+                              value={mode}
+                              onChange={(e) =>
+                                updateTagVisibilityRule(
+                                  tagKey,
+                                  feat.key,
+                                  e.target.value as VisibilityRuleMode
+                                )
+                              }
+                              className={`w-full px-2.5 py-1.5 text-xs rounded-lg border bg-white dark:bg-slate-950 ${
+                                mode === 'hide'
+                                  ? 'border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
+                                  : mode === 'show'
+                                  ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                  : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              <option value="inherit">
+                                {en ? 'Follow Global' : 'Ikuti Global'}
+                              </option>
+                              <option value="show">
+                                {en ? 'Force Active' : 'Paksa Aktif'}
+                              </option>
+                              <option value="hide">
+                                {en ? 'Force Inactive' : 'Paksa Nonaktif'}
+                              </option>
+                            </select>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </section>
     );
   };
@@ -2957,6 +3174,7 @@ export function AdminDashboard({
           defaultAuthor={config.site.author}
           language={config.site.language}
           siteConfig={config.site}
+          commentsConfig={config.comments}
           isDark={isDark}
           storage={storage}
           existingTags={Array.from(new Set(notes.flatMap((n) => n.tags || [])))}
@@ -3994,6 +4212,107 @@ export function AdminDashboard({
                               </button>
                             );
                           })}
+                        </div>
+                      </section>
+
+                      {/* Sakelar Visibilitas Fitur Artikel Global (Prioritas 3) */}
+                      <section className="rounded-xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/75 dark:bg-amber-950/20 p-5 sm:p-6 space-y-4">
+                        <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-amber-300/80 dark:border-amber-700/50">
+                          <div>
+                            <h3 className="text-base sm:text-lg font-display font-extrabold tracking-tight text-amber-950 dark:text-amber-50 leading-snug">
+                              {en
+                                ? 'Global Article Feature Visibility (Priority 3 — Site-Wide)'
+                                : 'Visibilitas Fitur Artikel Global (Prioritas 3 — Seluruh Website)'}
+                            </h3>
+                            <p className="text-xs text-slate-700 dark:text-slate-200/90 mt-1 leading-relaxed">
+                              {en
+                                ? 'Master switches applied whenever both the article and its tags are left on Default. Priority order: Article > Tag (Force Inactive wins) > Global.'
+                                : 'Sakelar utama seluruh situs saat pengaturan di artikel maupun tag dibiarkan Default. Urutan prioritas: Artikel > Tag (Paksa Nonaktif menang) > Global.'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                          <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-amber-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 cursor-pointer">
+                            <div className="space-y-1">
+                              <span className="block text-xs font-display font-bold text-slate-900 dark:text-white">
+                                {en
+                                  ? 'Show Comments Globally'
+                                  : 'Tampilkan Komentar (Diskusi Pembaca) secara global'}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                {en
+                                  ? 'Synced with Moderation tab. Hiding disables form DOM & blocks direct POST API.'
+                                  : 'Tersinkron dengan tab Komentar. Bila nonaktif, form dihapus dari DOM & API POST ditolak.'}
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={(cfgDraft.comments?.enabled ?? config.comments?.enabled) !== false}
+                              onChange={(e) => {
+                                const baseComments = normalizeCommentsConfig(
+                                  cfgDraft.comments || config.comments || DEFAULT_COMMENTS_CONFIG
+                                );
+                                void handleUpdateCommentsDraft(
+                                  { ...baseComments, enabled: e.target.checked },
+                                  true
+                                );
+                              }}
+                              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)] shrink-0"
+                            />
+                          </label>
+
+                          <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-amber-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 cursor-pointer">
+                            <div className="space-y-1">
+                              <span className="block text-xs font-display font-bold text-slate-900 dark:text-white">
+                                {en
+                                  ? 'Show Table of Contents (TOC) Globally'
+                                  : 'Tampilkan Daftar Isi (TOC) secara global'}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                {en
+                                  ? 'Displays the Table of Contents box/sidebar on published articles cleanly.'
+                                  : 'Menampilkan kotak/sidebar Daftar Isi artikel. Heading anchor tetap rapi bila dimatikan.'}
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={cfgDraft.site.showArticleToc !== false}
+                              onChange={(e) =>
+                                handleLiveSiteAppearance(
+                                  { showArticleToc: e.target.checked },
+                                  { immediateRemote: true }
+                                )
+                              }
+                              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)] shrink-0"
+                            />
+                          </label>
+
+                          <label className="flex items-start justify-between gap-3 p-4 rounded-xl border border-amber-200/80 dark:border-slate-800 bg-white/90 dark:bg-slate-900/80 cursor-pointer">
+                            <div className="space-y-1">
+                              <span className="block text-xs font-display font-bold text-slate-900 dark:text-white">
+                                {en
+                                  ? 'Show In-Body "Read Also" Block Globally'
+                                  : 'Tampilkan blok "Baca Juga" di dalam artikel secara global'}
+                              </span>
+                              <span className="block text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                {en
+                                  ? 'Inserts related reading recommendations automatically between article paragraphs.'
+                                  : 'Menyisipkan blok rekomendasi artikel terkait otomatis di tengah paragraf isi artikel.'}
+                              </span>
+                            </div>
+                            <input
+                              type="checkbox"
+                              checked={cfgDraft.site.showInlineRelated !== false}
+                              onChange={(e) =>
+                                handleLiveSiteAppearance(
+                                  { showInlineRelated: e.target.checked },
+                                  { immediateRemote: true }
+                                )
+                              }
+                              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)] shrink-0"
+                            />
+                          </label>
                         </div>
                       </section>
                     </div>

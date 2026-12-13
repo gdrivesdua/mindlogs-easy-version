@@ -4,6 +4,14 @@ export type NoteStatus = 'draft' | 'published';
 
 export type CoverDisplayMode = 'poster' | 'card-og-only';
 
+export type VisibilityRuleMode = 'inherit' | 'show' | 'hide';
+
+export interface ArticleFeatureVisibility {
+  comments?: VisibilityRuleMode;
+  toc?: VisibilityRuleMode;
+  related?: VisibilityRuleMode;
+}
+
 export type SiteLanguage = 'id-ID' | 'en-US';
 
 export type ThemeBackgroundMode = 'light' | 'dark';
@@ -343,6 +351,9 @@ export interface DevLogConfig {
     heroBgImageUrl: string;
     notesPerPage: number;
     articleTocLayout?: ArticleTocLayoutMode;
+    showArticleToc?: boolean;
+    showInlineRelated?: boolean;
+    tagVisibilityRules?: Record<string, ArticleFeatureVisibility>;
     footerCopyright: string;
     footerWhatsapp: string;
     frontpageOgImage?: string;
@@ -385,6 +396,7 @@ export interface Note {
   coverImage?: string;
   coverDisplayMode?: CoverDisplayMode;
   coverSource?: 'generated' | 'manual' | 'inline';
+  visibility?: ArticleFeatureVisibility;
   author: string;
   readingTimeMin: number;
   createdAt: string;

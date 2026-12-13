@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS notes (
   locked_count INTEGER NOT NULL DEFAULT 0,
   cover_image TEXT,
   cover_display_mode TEXT NOT NULL DEFAULT 'poster',
+  visibility_json TEXT NOT NULL DEFAULT '{}',
   author TEXT NOT NULL DEFAULT 'Developer Owner',
   reading_time_min INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_COMMENTS_CONFIG, normalizeCommentsConfig } from '../lib/config';
+import { resolveArticleVisibility } from '../lib/articleVisibility';
 import { isEnglishLang, normalizeSiteLanguage } from '../lib/i18n';
 import { StorageAdapter } from '../lib/storage/adapter';
 import type {
@@ -149,11 +150,20 @@ export function ArticleCommentsSection({
 
   const isD1BackendReady =
     config.storageMode === 'd1' && Boolean(config.d1.workerUrl.trim());
+  const isHierarchyCommentsEnabled = useMemo(
+    () => resolveArticleVisibility(config, note).comments,
+    [config, note]
+  );
 
   const effectiveSettings = useMemo(() => {
     const lockedFromLocal = localCommentsCfg.lockedSlugs.includes(note.slug);
+    const resolvedEnabled = isHierarchyCommentsEnabled
+      ? publicSettings
+        ? publicSettings.enabled
+        : true
+      : false;
     return {
-      enabled: publicSettings ? publicSettings.enabled : localCommentsCfg.enabled,
+      enabled: resolvedEnabled,
       moderationMode: publicSettings
         ? publicSettings.moderationMode
         : localCommentsCfg.moderationMode,
@@ -168,10 +178,10 @@ export function ArticleCommentsSection({
       turnstileServerConfigured: publicSettings?.turnstileServerConfigured ?? false,
       isArticleLocked: publicSettings ? publicSettings.isArticleLocked : lockedFromLocal,
     };
-  }, [localCommentsCfg, note.slug, publicSettings]);
+  }, [isHierarchyCommentsEnabled, localCommentsCfg, note.slug, publicSettings]);
 
   const fetchInitialComments = useCallback(async () => {
-    if (!isD1BackendReady) return;
+    if (!isD1BackendReady || !isHierarchyCommentsEnabled) return;
     setLoading(true);
     try {
       const adapter = new StorageAdapter(config);

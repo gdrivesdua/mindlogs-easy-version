@@ -43,6 +43,7 @@ import {
   DEFAULT_READING_FONT_PRESET,
   isValidReadingFontPreset,
 } from './readingTypography';
+import { normalizeTagVisibilityRulesMap } from './articleVisibility';
 
 declare global {
   interface Window {
@@ -167,6 +168,9 @@ const DEFAULT_CONFIG: DevLogConfig = {
     heroBgImageUrl: '',
     notesPerPage: 5,
     articleTocLayout: 'sidebar-right',
+    showArticleToc: true,
+    showInlineRelated: true,
+    tagVisibilityRules: {},
     footerCopyright: 'Pak Proyek',
     footerWhatsapp: '+628986886061',
     frontpageOgImage: '',
@@ -548,6 +552,21 @@ export function getRuntimeConfig(): DevLogConfig {
       articleTocLayout: isValidArticleTocLayout(rawTocLayout)
         ? rawTocLayout
         : DEFAULT_CONFIG.site.articleTocLayout,
+      showArticleToc:
+        (overrideCfg.site?.showArticleToc ??
+          remoteCacheCfg.site?.showArticleToc ??
+          globalCfg.site?.showArticleToc ??
+          DEFAULT_CONFIG.site.showArticleToc) !== false,
+      showInlineRelated:
+        (overrideCfg.site?.showInlineRelated ??
+          remoteCacheCfg.site?.showInlineRelated ??
+          globalCfg.site?.showInlineRelated ??
+          DEFAULT_CONFIG.site.showInlineRelated) !== false,
+      tagVisibilityRules: normalizeTagVisibilityRulesMap(
+        overrideCfg.site?.tagVisibilityRules ??
+          remoteCacheCfg.site?.tagVisibilityRules ??
+          globalCfg.site?.tagVisibilityRules
+      ),
       frontpageOgImage: String(
         overrideCfg.site?.frontpageOgImage ??
           remoteCacheCfg.site?.frontpageOgImage ??
@@ -824,6 +843,12 @@ export function exportConfigJsContent(cfg: DevLogConfig): string {
       articleTocLayout: isValidArticleTocLayout(cfg.site.articleTocLayout)
         ? cfg.site.articleTocLayout
         : 'sidebar-right',
+      showArticleToc: cfg.site.showArticleToc !== false,
+      showInlineRelated: cfg.site.showInlineRelated !== false,
+      ...(cfg.site.tagVisibilityRules &&
+      Object.keys(normalizeTagVisibilityRulesMap(cfg.site.tagVisibilityRules)).length > 0
+        ? { tagVisibilityRules: normalizeTagVisibilityRulesMap(cfg.site.tagVisibilityRules) }
+        : {}),
       footerCopyright: cfg.site.footerCopyright,
       footerWhatsapp: cfg.site.footerWhatsapp,
       ...(cfg.site.frontpageOgImage && !cfg.site.frontpageOgImage.startsWith('data:')

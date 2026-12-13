@@ -53,12 +53,18 @@ import {
   type PasteSourceHint,
 } from '../lib/smartPaste';
 import type { StorageAdapter } from '../lib/storage/adapter';
+import {
+  normalizeArticleVisibility,
+  resolveArticleVisibility,
+} from '../lib/articleVisibility';
 import type {
+  CommentsConfig,
   CoverDisplayMode,
   DevLogConfig,
   Note,
   NoteStatus,
   SiteLanguage,
+  VisibilityRuleMode,
 } from '../types/note';
 import { LockedBlockCard } from './LockedBlockCard';
 
@@ -67,6 +73,7 @@ interface NoteEditorProps {
   defaultAuthor: string;
   language?: SiteLanguage;
   siteConfig?: DevLogConfig['site'];
+  commentsConfig?: CommentsConfig;
   isDark?: boolean;
   storage: StorageAdapter;
   existingTags?: string[];
@@ -113,6 +120,7 @@ export function NoteEditor({
   defaultAuthor,
   language = 'id-ID',
   siteConfig,
+  commentsConfig,
   isDark = false,
   storage,
   existingTags = [],
@@ -149,6 +157,15 @@ export function NoteEditor({
   );
   const [coverDisplayMode, setCoverDisplayMode] = useState<CoverDisplayMode>(
     initialNote?.coverDisplayMode === 'card-og-only' ? 'card-og-only' : 'poster'
+  );
+  const [visibilityComments, setVisibilityComments] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.comments || 'inherit'
+  );
+  const [visibilityToc, setVisibilityToc] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.toc || 'inherit'
+  );
+  const [visibilityRelated, setVisibilityRelated] = useState<VisibilityRuleMode>(
+    initialNote?.visibility?.related || 'inherit'
   );
   const [autoGenerateHeroCover, setAutoGenerateHeroCover] = useState<boolean>(() => {
     if (typeof window === 'undefined') return true;
@@ -1022,6 +1039,12 @@ export function NoteEditor({
           : 'poster'
         : coverDisplayMode;
 
+      const finalVisibility = normalizeArticleVisibility({
+        comments: visibilityComments,
+        toc: visibilityToc,
+        related: visibilityRelated,
+      });
+
       const notePayload: Note = {
         id: initialNote?.id || finalSlug,
         slug: finalSlug,
@@ -1035,6 +1058,7 @@ export function NoteEditor({
         coverImage: finalCoverImage || undefined,
         coverDisplayMode: finalCoverImage ? finalCoverDisplayMode : undefined,
         coverSource: finalCoverImage ? finalCoverSource : undefined,
+        ...(finalVisibility ? { visibility: finalVisibility } : {}),
         author: initialNote?.author || defaultAuthor || 'Developer Owner',
         readingTimeMin: calculateReadingTime(cleanContentMd),
         createdAt: initialNote?.createdAt || now,
@@ -1091,6 +1115,15 @@ export function NoteEditor({
   const previewSegments = useMemo(
     () => splitContentSegments(sanitizeBodyHeadingsH1(contentMd, title).contentMd),
     [contentMd, title]
+  );
+
+  const inheritedVisibility = useMemo(
+    () =>
+      resolveArticleVisibility(
+        { site: siteConfig, comments: commentsConfig },
+        { tags, visibility: undefined }
+      ),
+    [siteConfig, commentsConfig, tags]
   );
 
   return (
@@ -1588,6 +1621,104 @@ export function NoteEditor({
         </div>
       </div>
       )}
+
+      {/* Panel Visibilitas Fitur Artikel (Prioritas 1 — Per Postingan) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold text-slate-900 dark:text-white">
+              {en
+                ? 'Article Feature Visibility (Overrides Tag & Global)'
+                : 'Visibilitas Fitur Artikel (Prioritas Tertinggi)'}
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              {en
+                ? 'Control Comments, Table of Contents, and In-Body "Read Also" for this post alone.'
+                : 'Atur tampilan Komentar, Daftar Isi (TOC), dan blok "Baca Juga" khusus untuk artikel ini.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                key: 'comments' as const,
+                label: en ? 'Comments Section' : 'Bagian Komentar',
+                value: visibilityComments,
+                setter: setVisibilityComments,
+                inherited: inheritedVisibility.details.comments,
+              },
+              {
+                key: 'toc' as const,
+                label: en ? 'Table of Contents (TOC)' : 'Daftar Isi (TOC)',
+                value: visibilityToc,
+                setter: setVisibilityToc,
+                inherited: inheritedVisibility.details.toc,
+              },
+              {
+                key: 'related' as const,
+                label: en ? 'In-Body "Read Also"' : 'Blok "Baca Juga"',
+                value: visibilityRelated,
+                setter: setVisibilityRelated,
+                inherited: inheritedVisibility.details.related,
+              },
+            ] as const
+          ).map((item) => {
+            const inheritedStateText = item.inherited.enabled
+              ? en
+                ? 'Active'
+                : 'Aktif'
+              : en
+              ? 'Hidden'
+              : 'Nonaktif';
+            const inheritedSourceText =
+              item.inherited.source === 'tag-hide' || item.inherited.source === 'tag-show'
+                ? `${en ? 'Tag' : 'Tag'} #${item.inherited.matchedTags[0] || ''}`
+                : 'Global';
+            return (
+              <div
+                key={item.key}
+                className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-3 space-y-1.5"
+              >
+                <label className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {item.label}
+                </label>
+                <select
+                  value={item.value}
+                  onChange={(e) => item.setter(e.target.value as VisibilityRuleMode)}
+                  className={`w-full px-2.5 py-2 text-xs rounded-lg border bg-white dark:bg-slate-900 ${
+                    item.value === 'hide'
+                      ? 'border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 font-semibold'
+                      : item.value === 'show'
+                      ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 font-semibold'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <option value="inherit">
+                    {en ? 'Follow Tag / Global' : 'Ikuti Tag / Global'}
+                  </option>
+                  <option value="show">{en ? 'Show' : 'Tampilkan'}</option>
+                  <option value="hide">{en ? 'Hide' : 'Sembunyikan'}</option>
+                </select>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {item.value === 'inherit'
+                    ? en
+                      ? `Effective: ${inheritedStateText} (${inheritedSourceText})`
+                      : `Efektif: ${inheritedStateText} (${inheritedSourceText})`
+                    : item.value === 'show'
+                    ? en
+                      ? 'Forced visible on this article'
+                      : 'Dipaksa tampil di artikel ini'
+                    : en
+                    ? 'Forced hidden on this article'
+                    : 'Dipaksa tersembunyi di artikel ini'}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
 
       {/* Editorial Toolbar */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

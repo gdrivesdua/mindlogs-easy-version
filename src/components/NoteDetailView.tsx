@@ -5,7 +5,6 @@ import {
   normalizeManualAdsConfig,
   resolveHeroArticleAd,
 } from '../lib/adsense';
-import { DEFAULT_COMMENTS_CONFIG, normalizeCommentsConfig } from '../lib/config';
 import { isEnglishLang, normalizeSiteLanguage } from '../lib/i18n';
 import {
   extractPublicExcerpt,
@@ -22,6 +21,7 @@ import {
 } from '../lib/markdown';
 import { pickRelatedNotes } from '../lib/relatedNotes';
 import { getArticleTypographyVars } from '../lib/readingTypography';
+import { resolveArticleVisibility } from '../lib/articleVisibility';
 import {
   buildNoteHref,
   buildNotePublicUrl,
@@ -243,6 +243,11 @@ export function NoteDetailView({
     };
   }, [allPublishedNotes, note]);
 
+  const articleVisibility = useMemo(
+    () => resolveArticleVisibility(config, note),
+    [config, note]
+  );
+
   const {
     renderedSegments,
     articleBodyTocItems,
@@ -287,7 +292,9 @@ export function NoteDetailView({
       .filter(Boolean).length;
 
     const wantInlineRelated =
-      inlineRelatedNotes.length > 0 && (totalPublicWords >= 80 || base.length >= 2);
+      articleVisibility.related &&
+      inlineRelatedNotes.length > 0 &&
+      (totalPublicWords >= 80 || base.length >= 2);
 
     if (!wantMidAd && !wantInlineRelated) {
       return {
@@ -372,7 +379,13 @@ export function NoteDetailView({
       usedBodyAnchorIds: Array.from(usedIds),
       hasInlineRelatedBox: hasInlineNow,
     };
-  }, [segments, manualAdsReady, manualAdsCfg.midArticle, inlineRelatedNotes.length]);
+  }, [
+    segments,
+    manualAdsReady,
+    manualAdsCfg.midArticle,
+    inlineRelatedNotes.length,
+    articleVisibility.related,
+  ]);
 
   const relatedNotes = useMemo(() => {
     if (!hasInlineRelatedBox || inlineRelatedNotes.length === 0) {
@@ -382,16 +395,11 @@ export function NoteDetailView({
     return rankedRelatedPool.filter((n) => !shownSlugs.has(n.slug)).slice(0, 3);
   }, [hasInlineRelatedBox, inlineRelatedNotes, rankedRelatedPool]);
 
-  const commentsCfg = useMemo(
-    () => normalizeCommentsConfig(config.comments || DEFAULT_COMMENTS_CONFIG),
-    [config.comments]
-  );
   const isD1CommentsReady =
     config.storageMode === 'd1' && Boolean(config.d1.workerUrl.trim());
+  const showCommentsSection = note.status === 'published' && articleVisibility.comments;
   const showCommentsTocEntry =
-    note.status === 'published' &&
-    commentsCfg.enabled &&
-    (isD1CommentsReady || isAuthenticated);
+    showCommentsSection && (isD1CommentsReady || isAuthenticated);
 
   const { tocItems, relatedNotesAnchorId, commentsAnchorId } = useMemo(() => {
     const taken = new Set(usedBodyAnchorIds);
@@ -505,7 +513,7 @@ export function NoteDetailView({
   }, []);
 
   const rawTocLayout = config.site.articleTocLayout || 'sidebar-right';
-  const hasToc = tocItems.length > 0;
+  const hasToc = articleVisibility.toc && tocItems.length > 0;
   const isSidebarTocLayout =
     hasToc && (rawTocLayout === 'sidebar-right' || rawTocLayout === 'sidebar-left');
   const articleTypographyVars = useMemo(
@@ -1014,13 +1022,15 @@ export function NoteDetailView({
         </section>
       )}
 
-      <ArticleCommentsSection
-        config={config}
-        note={note}
-        isDark={isDark}
-        isAuthenticated={isAuthenticated}
-        sectionId={commentsAnchorId}
-      />
+      {showCommentsSection && (
+        <ArticleCommentsSection
+          config={config}
+          note={note}
+          isDark={isDark}
+          isAuthenticated={isAuthenticated}
+          sectionId={commentsAnchorId}
+        />
+      )}
 
       {lightboxState && (
         <ImageLightbox

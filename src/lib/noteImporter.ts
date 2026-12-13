@@ -22,6 +22,7 @@ import {
 } from './markdown';
 import { cleanAndFormatText, detectPasteSource } from './smartPaste';
 import type { StorageAdapter } from './storage/adapter';
+import { normalizeArticleVisibility } from './articleVisibility';
 
 export type ImportInputFormat = 'auto' | 'json' | 'markdown';
 export type ImportDuplicatePolicy = 'skip' | 'rename' | 'overwrite';
@@ -126,6 +127,7 @@ interface RawCandidateArticle {
   updatedAt?: unknown;
   coverImage?: unknown;
   coverDisplayMode?: unknown;
+  visibility?: unknown;
   dateAutoHint?: boolean;
 }
 
@@ -648,6 +650,7 @@ function parseMarkdownSourceToCandidates(
         updatedAt: parsed.updatedAt,
         coverImage: parsed.coverImage,
         coverDisplayMode: rawCoverDisplayMode ?? parsed.coverDisplayMode,
+        visibility: parsed.visibility,
       };
     }
 
@@ -1244,6 +1247,9 @@ export function parseAndVerifyImportInputs(
       lockedCount,
       coverImage: rawCoverStr || undefined,
       coverDisplayMode: computedDisplayMode,
+      ...(normalizeArticleVisibility(raw.visibility)
+        ? { visibility: normalizeArticleVisibility(raw.visibility) }
+        : {}),
       author: finalAuthor,
       readingTimeMin,
       createdAt: createdAtIso,

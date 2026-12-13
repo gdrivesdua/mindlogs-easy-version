@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import type { ContentSegment, LockedBlock, Note, NoteStatus } from '../types/note';
+import { normalizeArticleVisibility } from './articleVisibility';
 
 // Konfigurasi marked agar aman dan mendukung GFM (tabel, strikethrough, task list)
 marked.setOptions({
@@ -1514,6 +1515,12 @@ export function parseMarkdownWithFrontmatter(
       ? meta.coverSource
       : undefined;
 
+  const visibility = normalizeArticleVisibility({
+    comments: meta.visibilityComments,
+    toc: meta.visibilityToc,
+    related: meta.visibilityRelated,
+  });
+
   return {
     id: meta.id || slug,
     slug,
@@ -1527,6 +1534,7 @@ export function parseMarkdownWithFrontmatter(
     coverImage: meta.coverImage || undefined,
     coverDisplayMode: meta.coverImage ? coverDisplayMode : undefined,
     coverSource: meta.coverImage ? coverSource : undefined,
+    ...(visibility ? { visibility } : {}),
     author: meta.author || 'Developer Owner',
     readingTimeMin: Number(meta.readingTimeMin) || calculateReadingTime(body),
     createdAt: meta.createdAt || now,
@@ -1563,6 +1571,17 @@ export function serializeNoteToMarkdown(note: Note): string {
     if (note.coverSource) {
       lines.push(`coverSource: "${note.coverSource}"`);
     }
+  }
+
+  const normalizedVisibility = normalizeArticleVisibility(note.visibility);
+  if (normalizedVisibility?.comments) {
+    lines.push(`visibilityComments: "${normalizedVisibility.comments}"`);
+  }
+  if (normalizedVisibility?.toc) {
+    lines.push(`visibilityToc: "${normalizedVisibility.toc}"`);
+  }
+  if (normalizedVisibility?.related) {
+    lines.push(`visibilityRelated: "${normalizedVisibility.related}"`);
   }
 
   lines.push('---', '', note.contentMd.trim(), '');

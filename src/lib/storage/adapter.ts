@@ -22,6 +22,7 @@ import {
 } from '../markdown';
 import { createInitialSeedNotes } from '../seedNotes';
 import { generateRobotsTxt, generateSitemapXml } from '../seo';
+import { normalizeArticleVisibility } from '../articleVisibility';
 
 const LOCAL_NOTES_KEY = 'mindlog_local_notes_v2';
 const LOCAL_IMAGES_KEY = 'devlog_local_images_v1';
@@ -82,6 +83,9 @@ function coercePreloadedNote(raw: unknown): Note | null {
       item.coverSource === 'inline'
         ? item.coverSource
         : undefined,
+    ...(normalizeArticleVisibility(item.visibility)
+      ? { visibility: normalizeArticleVisibility(item.visibility) }
+      : {}),
     author: typeof item.author === 'string' && item.author ? item.author : 'Developer Owner',
     readingTimeMin:
       Number.isFinite(Number(item.readingTimeMin)) && Number(item.readingTimeMin) >= 1
@@ -199,8 +203,10 @@ function base64ToUtf8(b64: string): string {
 
 function normalizeNote(note: Note): Note {
   const lockedCount = countLockedBlocks(note.contentMd);
+  const visibility = normalizeArticleVisibility(note.visibility);
   return {
     ...note,
+    ...(visibility ? { visibility } : { visibility: undefined }),
     hasLockedBlocks: lockedCount > 0,
     lockedCount,
   };

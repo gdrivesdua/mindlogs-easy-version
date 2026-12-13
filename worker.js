@@ -500,6 +500,15 @@ function mapRowToNote(row) {
   } catch {
     tags = [];
   }
+  let rawVisibility = {};
+  if (row && typeof row.visibility_json === 'string' && row.visibility_json.trim()) {
+    try {
+      rawVisibility = JSON.parse(row.visibility_json);
+    } catch {
+      rawVisibility = {};
+    }
+  }
+  const visibility = normalizeArticleVisibilityWorker(rawVisibility);
   return {
     id: row.id,
     slug: row.slug,
@@ -512,6 +521,7 @@ function mapRowToNote(row) {
     lockedCount: Number(row.locked_count || 0),
     coverImage: row.cover_image || undefined,
     coverDisplayMode: row.cover_display_mode === 'card-og-only' ? 'card-og-only' : 'poster',
+    ...(visibility ? { visibility } : {}),
     author: row.author,
     readingTimeMin: Number(row.reading_time_min || 1),
     createdAt: row.created_at,
@@ -521,6 +531,7 @@ function mapRowToNote(row) {
 
 function mapNoteToFrontpagePreloadCard(note) {
   const inlineImg = !note.coverImage ? extractFirstPublicImageForSeoWorker(note.contentMd) : '';
+  const visibility = normalizeArticleVisibilityWorker(note.visibility);
   return {
     id: note.id || note.slug,
     slug: note.slug,
@@ -533,6 +544,7 @@ function mapNoteToFrontpagePreloadCard(note) {
     lockedCount: Number(note.lockedCount || 0),
     coverImage: note.coverImage || undefined,
     coverDisplayMode: note.coverDisplayMode === 'card-og-only' ? 'card-og-only' : 'poster',
+    ...(visibility ? { visibility } : {}),
     author: note.author || 'Developer Owner',
     readingTimeMin: Number(note.readingTimeMin || 1),
     createdAt: note.createdAt,
@@ -552,6 +564,119 @@ async function ensureNotesCoverDisplayColumn(env) {
     // Abaikan jika kolom cover_display_mode sudah ada
   }
   hasEnsuredCoverDisplayColumn = true;
+}
+
+let hasEnsuredVisibilityColumn = false;
+
+async function ensureNotesVisibilityColumn(env) {
+  if (hasEnsuredVisibilityColumn) return;
+  try {
+    await env.DB.prepare(
+      "ALTER TABLE notes ADD COLUMN visibility_json TEXT NOT NULL DEFAULT '{}'"
+    ).run();
+  } catch {
+    // Abaikan jika kolom visibility_json sudah ada
+  }
+  hasEnsuredVisibilityColumn = true;
+}
+
+function normalizeVisibilityModeWorker(raw) {
+  if (raw === 'show' || raw === 'hide') return raw;
+  return 'inherit';
+}
+
+function normalizeArticleVisibilityWorker(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const comments = normalizeVisibilityModeWorker(raw.comments);
+  const toc = normalizeVisibilityModeWorker(raw.toc);
+  const related = normalizeVisibilityModeWorker(raw.related);
+  const out = {};
+  if (comments !== 'inherit') out.comments = comments;
+  if (toc !== 'inherit') out.toc = toc;
+  if (related !== 'inherit') out.related = related;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function normalizeTagVisibilityRulesWorker(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [rawKey, rawVal] of Object.entries(raw)) {
+    const key = String(rawKey || '')
+      .trim()
+      .replace(/^#+/, '')
+      .toLowerCase()
+      .slice(0, 64);
+    if (!key) continue;
+    const clean = normalizeArticleVisibilityWorker(rawVal);
+    if (!clean) continue;
+    out[key] = clean;
+    if (Object.keys(out).length >= 200) break;
+  }
+  return out;
+}
+
+function resolveArticleVisibilityWorker(site, commentsCfg, noteOrRow) {
+  const safeSite = site && typeof site === 'object' ? site : {};
+  const safeComments = commentsCfg && typeof commentsCfg === 'object' ? commentsCfg : {};
+  const tagRules = normalizeTagVisibilityRulesWorker(safeSite.tagVisibilityRules);
+
+  let rawTags = [];
+  if (noteOrRow && Array.isArray(noteOrRow.tags)) {
+    rawTags = noteOrRow.tags;
+  } else if (noteOrRow && typeof noteOrRow.tags_json === 'string') {
+    try {
+      const parsedTags = JSON.parse(noteOrRow.tags_json);
+      if (Array.isArray(parsedTags)) rawTags = parsedTags;
+    } catch {
+      rawTags = [];
+    }
+  }
+  const seenTags = new Set();
+  const normalizedTags = [];
+  for (const rawTag of rawTags) {
+    const k = String(rawTag || '')
+      .trim()
+      .replace(/^#+/, '')
+      .toLowerCase()
+      .slice(0, 64);
+    if (!k || seenTags.has(k)) continue;
+    seenTags.add(k);
+    normalizedTags.push(k);
+  }
+
+  let articleVisibility = undefined;
+  if (noteOrRow && noteOrRow.visibility && typeof noteOrRow.visibility === 'object') {
+    articleVisibility = normalizeArticleVisibilityWorker(noteOrRow.visibility);
+  } else if (noteOrRow && typeof noteOrRow.visibility_json === 'string') {
+    try {
+      articleVisibility = normalizeArticleVisibilityWorker(JSON.parse(noteOrRow.visibility_json));
+    } catch {
+      articleVisibility = undefined;
+    }
+  }
+
+  const resolveFeature = (feature, globalDefault) => {
+    const articleMode = normalizeVisibilityModeWorker(articleVisibility?.[feature]);
+    if (articleMode === 'show') return true;
+    if (articleMode === 'hide') return false;
+
+    let hasShowTag = false;
+    for (const tag of normalizedTags) {
+      const rule = tagRules[tag];
+      if (!rule) continue;
+      const mode = normalizeVisibilityModeWorker(rule[feature]);
+      if (mode === 'hide') return false;
+      if (mode === 'show') hasShowTag = true;
+    }
+    if (hasShowTag) return true;
+    return globalDefault;
+  };
+
+  return {
+    comments: resolveFeature('comments', safeComments.enabled !== false),
+    toc: resolveFeature('toc', safeSite.showArticleToc !== false),
+    related: resolveFeature('related', safeSite.showInlineRelated !== false),
+  };
 }
 
 function extractD1ImageIdFromUrl(rawUrl) {
@@ -860,6 +985,15 @@ function sanitizeSiteConfigPayload(raw, existing = {}) {
     const rawLayout = srcSite.articleTocLayout;
     site.articleTocLayout =
       rawLayout === 'sidebar-left' || rawLayout === 'horizontal' ? rawLayout : 'sidebar-right';
+  }
+  if ('showArticleToc' in srcSite) {
+    site.showArticleToc = Boolean(srcSite.showArticleToc);
+  }
+  if ('showInlineRelated' in srcSite) {
+    site.showInlineRelated = Boolean(srcSite.showInlineRelated);
+  }
+  if ('tagVisibilityRules' in srcSite) {
+    site.tagVisibilityRules = normalizeTagVisibilityRulesWorker(srcSite.tagVisibilityRules);
   }
   if ('footerCopyright' in srcSite) site.footerCopyright = str(srcSite.footerCopyright, 160);
   if ('footerWhatsapp' in srcSite) site.footerWhatsapp = str(srcSite.footerWhatsapp, 40);
@@ -2647,8 +2781,11 @@ export default {
       const hasLocked = lockedCount > 0 ? 1 : 0;
       const coverDisplayMode =
         body.coverDisplayMode === 'card-og-only' ? 'card-og-only' : 'poster';
+      const cleanVisibility = normalizeArticleVisibilityWorker(body.visibility);
+      const visibilityJson = JSON.stringify(cleanVisibility || {});
 
       await ensureNotesCoverDisplayColumn(env);
+      await ensureNotesVisibilityColumn(env);
 
       const prevRow = await env.DB.prepare(
         'SELECT cover_image FROM notes WHERE slug = ?1 LIMIT 1'
@@ -2661,9 +2798,9 @@ export default {
       await env.DB.prepare(
         `INSERT INTO notes (
            id, slug, title, summary, content_md, tags_json, status,
-           has_locked_blocks, locked_count, cover_image, cover_display_mode, author, reading_time_min,
+           has_locked_blocks, locked_count, cover_image, cover_display_mode, visibility_json, author, reading_time_min,
            created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(slug) DO UPDATE SET
            title = excluded.title,
            summary = excluded.summary,
@@ -2674,6 +2811,7 @@ export default {
            locked_count = excluded.locked_count,
            cover_image = excluded.cover_image,
            cover_display_mode = excluded.cover_display_mode,
+           visibility_json = excluded.visibility_json,
            author = excluded.author,
            reading_time_min = excluded.reading_time_min,
            updated_at = excluded.updated_at`
@@ -2690,6 +2828,7 @@ export default {
           lockedCount,
           nextCoverImage || null,
           coverDisplayMode,
+          visibilityJson,
           String(body.author || 'Developer Owner'),
           Number(body.readingTimeMin || 1),
           String(body.createdAt || now),
@@ -3182,13 +3321,14 @@ export default {
           // Gunakan default
         }
 
+        const resolvedVisibility = resolveArticleVisibilityWorker(site, commentsCfg, note);
         const isArticleLocked = Array.isArray(commentsCfg.lockedSlugs)
           ? commentsCfg.lockedSlugs.includes(note.slug)
           : false;
 
         let initialComments = [];
         let approvedCommentCount = 0;
-        if (commentsCfg.enabled !== false) {
+        if (resolvedVisibility.comments) {
           try {
             const thread = await fetchPublicThreadComments(env, note.slug, 15);
             initialComments = thread.comments;
@@ -3221,14 +3361,15 @@ export default {
             modifiedTime: note.updatedAt,
             updatedTime: note.updatedAt,
             tags: Array.isArray(note.tags) ? note.tags : [],
-            tocItems: extractPublicTocItemsForSeoWorker(note.contentMd),
+            tocItems: resolvedVisibility.toc ? extractPublicTocItemsForSeoWorker(note.contentMd) : [],
             locale,
             shortLang,
             initialComments,
             approvedCommentCount,
-            includeCommentsInJsonLd: commentsCfg.includeInJsonLd !== false,
+            includeCommentsInJsonLd:
+              resolvedVisibility.comments && commentsCfg.includeInJsonLd !== false,
             commentsPublicConfig: {
-              enabled: commentsCfg.enabled !== false,
+              enabled: resolvedVisibility.comments,
               moderationMode: commentsCfg.moderationMode,
               minChars: commentsCfg.minChars,
               minWords: commentsCfg.minWords,
@@ -3525,13 +3666,24 @@ export default {
         }
       }
 
-      const { comments: commentsCfg } = await getNormalizedSiteAndCommentsConfig(env);
+      await ensureNotesVisibilityColumn(env);
+      const { site, comments: commentsCfg } = await getNormalizedSiteAndCommentsConfig(env);
+      const noteRowForVisibility = await env.DB.prepare(
+        'SELECT slug, status, tags_json, visibility_json FROM notes WHERE slug = ?1 LIMIT 1'
+      )
+        .bind(slug)
+        .first();
+      const resolvedVisibility = resolveArticleVisibilityWorker(
+        site,
+        commentsCfg,
+        noteRowForVisibility
+      );
       const isArticleLocked = Array.isArray(commentsCfg.lockedSlugs)
         ? commentsCfg.lockedSlugs.includes(slug)
         : false;
 
       const publicSettings = {
-        enabled: commentsCfg.enabled !== false,
+        enabled: resolvedVisibility.comments,
         moderationMode: commentsCfg.moderationMode,
         minChars: commentsCfg.minChars,
         minWords: commentsCfg.minWords,
@@ -3542,7 +3694,7 @@ export default {
         isArticleLocked,
       };
 
-      if (commentsCfg.enabled === false) {
+      if (!resolvedVisibility.comments) {
         return jsonResponse(
           {
             comments: [],
@@ -3612,13 +3764,37 @@ export default {
         return jsonResponse({ error: 'Permintaan tidak valid.' }, 400, request, env);
       }
 
+      const slug = String(body?.articleSlug || '')
+        .trim()
+        .toLowerCase();
+      if (!slug || !isValidSlug(slug)) {
+        return jsonResponse({ error: 'Artikel tujuan komentar tidak valid.' }, 400, request, env);
+      }
+
+      await ensureNotesVisibilityColumn(env);
       const { site, comments: commentsCfg } = await getNormalizedSiteAndCommentsConfig(env);
-      if (commentsCfg.enabled === false) {
+      const noteRow = await env.DB.prepare(
+        "SELECT slug, status, tags_json, visibility_json FROM notes WHERE slug = ?1 AND status = 'published' LIMIT 1"
+      )
+        .bind(slug)
+        .first();
+      if (!noteRow) {
         return jsonResponse(
-          { error: 'Fitur komentar sedang dinonaktifkan oleh pengelola situs.' },
-          403,
+          { error: 'Artikel tidak ditemukan atau belum dipublikasikan.' },
+          404,
           request,
           env
+        );
+      }
+
+      const resolvedVisibility = resolveArticleVisibilityWorker(site, commentsCfg, noteRow);
+      if (!resolvedVisibility.comments) {
+        return jsonResponse(
+          { error: 'Fitur komentar dinonaktifkan untuk artikel ini.' },
+          403,
+          request,
+          env,
+          { 'Cache-Control': 'no-store' }
         );
       }
       if (commentsCfg.moderationMode === 'frozen') {
@@ -3629,31 +3805,10 @@ export default {
           env
         );
       }
-
-      const slug = String(body?.articleSlug || '')
-        .trim()
-        .toLowerCase();
-      if (!slug || !isValidSlug(slug)) {
-        return jsonResponse({ error: 'Artikel tujuan komentar tidak valid.' }, 400, request, env);
-      }
       if (Array.isArray(commentsCfg.lockedSlugs) && commentsCfg.lockedSlugs.includes(slug)) {
         return jsonResponse(
           { error: 'Komentar untuk artikel ini telah ditutup oleh pengelola.' },
           403,
-          request,
-          env
-        );
-      }
-
-      const noteRow = await env.DB.prepare(
-        "SELECT slug, status FROM notes WHERE slug = ?1 AND status = 'published' LIMIT 1"
-      )
-        .bind(slug)
-        .first();
-      if (!noteRow) {
-        return jsonResponse(
-          { error: 'Artikel tidak ditemukan atau belum dipublikasikan.' },
-          404,
           request,
           env
         );
