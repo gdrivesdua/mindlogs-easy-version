@@ -54,6 +54,22 @@ interface PromptBuilderDraft {
   stage3RuleRhythm: boolean;
   stage3RuleCleanAi: boolean;
   stage3RulePreserveFacts: boolean;
+  stage3ActionPrimary: string;
+  stage3ActionSecondary: string;
+  stage3Tones: string[];
+  stage3Persona: string;
+  stage3Expertise: string;
+  stage3AddBullets: boolean;
+  stage3BulletsStyle: string;
+  stage3AddTable: boolean;
+  stage3TableStyle: string;
+  stage3AddQuotes: boolean;
+  stage3QuoteStyle: string;
+  stage3AddImage: boolean;
+  stage3ImageSize: 'kecil' | 'sedang' | 'thumbnail';
+  stage3ImageSourceRule: string;
+  stage3OutputFormat: 'markdown' | 'plain text' | 'html';
+  stage3DirectCopyNoWrapper: boolean;
 }
 
 export interface Stage3PolishRequest {
@@ -109,9 +125,78 @@ const DEFAULT_DRAFT: PromptBuilderDraft = {
   stage3RuleRhythm: true,
   stage3RuleCleanAi: true,
   stage3RulePreserveFacts: true,
+  stage3ActionPrimary: 'Sunting ulang',
+  stage3ActionSecondary: 'kembangkan',
+  stage3Tones: ['hidup', 'bernas', 'natural'],
+  stage3Persona: 'editor',
+  stage3Expertise: 'pendidikan dasar',
+  stage3AddBullets: true,
+  stage3BulletsStyle: 'point-point',
+  stage3AddTable: true,
+  stage3TableStyle: 'tabel',
+  stage3AddQuotes: true,
+  stage3QuoteStyle: 'quotes/highlight',
+  stage3AddImage: true,
+  stage3ImageSize: 'kecil',
+  stage3ImageSourceRule: 'boleh hanya url dari luar website',
+  stage3OutputFormat: 'markdown',
+  stage3DirectCopyNoWrapper: true,
 };
 
 const QUICK_LANGUAGES = ['Bahasa Indonesia', 'English', 'Basa Jawa', 'Bahasa Melayu'];
+
+const STAGE3_ACTION_PRIMARY_OPTIONS = [
+  'Sunting ulang',
+  'Perbaiki alur',
+  'Rombak struktur',
+  'Ringkas & rapikan',
+  'Audit & poles',
+];
+
+const STAGE3_ACTION_SECONDARY_OPTIONS = [
+  { value: 'kembangkan', labelId: 'dan kembangkan', labelEn: 'and expand' },
+  { value: 'perdalam argumennya', labelId: 'dan perdalam argumennya', labelEn: 'and deepen arguments' },
+  { value: 'perkaya contoh nyatanya', labelId: 'dan perkaya contoh nyatanya', labelEn: 'and enrich real examples' },
+  { value: 'pertajam sudut pandangnya', labelId: 'dan pertajam sudut pandangnya', labelEn: 'and sharpen perspective' },
+  { value: '', labelId: 'tanpa pengembangan tambahan', labelEn: 'without extra expansion' },
+];
+
+const STAGE3_TONE_OPTIONS = [
+  'hidup',
+  'bernas',
+  'natural',
+  'mengalir',
+  'empatik',
+  'kritis',
+  'ringkas',
+  'persuasif',
+  'informatif',
+];
+
+const STAGE3_PERSONA_OPTIONS = [
+  'editor',
+  'kolumnis',
+  'jurnalis',
+  'praktisi',
+  'penulis esai',
+  'mentor',
+];
+
+const STAGE3_QUICK_EXPERTISE = [
+  'pendidikan dasar',
+  'parenting & keluarga',
+  'teknologi & software',
+  'keuangan pribadi',
+  'kesehatan',
+  'bisnis & UMKM',
+  'literasi digital',
+];
+
+const STAGE3_IMAGE_SOURCE_OPTIONS = [
+  'boleh hanya url dari luar website',
+  'gunakan URL gambar berlisensi bebas (Wikimedia/Unsplash) yang relevan',
+  'cukup beri saran penempatan & deskripsi gambar (tanpa URL acak)',
+];
 
 function clampTypoMax(value: unknown): number {
   const num = typeof value === 'number' ? value : Number(value);
@@ -204,6 +289,70 @@ function loadSavedDraft(): PromptBuilderDraft {
         typeof parsed.stage3RulePreserveFacts === 'boolean'
           ? parsed.stage3RulePreserveFacts
           : true,
+      stage3ActionPrimary:
+        typeof parsed.stage3ActionPrimary === 'string' && parsed.stage3ActionPrimary.trim()
+          ? parsed.stage3ActionPrimary
+          : DEFAULT_DRAFT.stage3ActionPrimary,
+      stage3ActionSecondary:
+        typeof parsed.stage3ActionSecondary === 'string'
+          ? parsed.stage3ActionSecondary
+          : DEFAULT_DRAFT.stage3ActionSecondary,
+      stage3Tones:
+        Array.isArray(parsed.stage3Tones) && parsed.stage3Tones.length > 0
+          ? parsed.stage3Tones.filter((t): t is string => typeof t === 'string' && Boolean(t.trim()))
+          : DEFAULT_DRAFT.stage3Tones,
+      stage3Persona:
+        typeof parsed.stage3Persona === 'string' && parsed.stage3Persona.trim()
+          ? parsed.stage3Persona
+          : DEFAULT_DRAFT.stage3Persona,
+      stage3Expertise:
+        typeof parsed.stage3Expertise === 'string'
+          ? parsed.stage3Expertise
+          : DEFAULT_DRAFT.stage3Expertise,
+      stage3AddBullets:
+        typeof parsed.stage3AddBullets === 'boolean'
+          ? parsed.stage3AddBullets
+          : DEFAULT_DRAFT.stage3AddBullets,
+      stage3BulletsStyle:
+        typeof parsed.stage3BulletsStyle === 'string' && parsed.stage3BulletsStyle.trim()
+          ? parsed.stage3BulletsStyle
+          : DEFAULT_DRAFT.stage3BulletsStyle,
+      stage3AddTable:
+        typeof parsed.stage3AddTable === 'boolean'
+          ? parsed.stage3AddTable
+          : DEFAULT_DRAFT.stage3AddTable,
+      stage3TableStyle:
+        typeof parsed.stage3TableStyle === 'string' && parsed.stage3TableStyle.trim()
+          ? parsed.stage3TableStyle
+          : DEFAULT_DRAFT.stage3TableStyle,
+      stage3AddQuotes:
+        typeof parsed.stage3AddQuotes === 'boolean'
+          ? parsed.stage3AddQuotes
+          : DEFAULT_DRAFT.stage3AddQuotes,
+      stage3QuoteStyle:
+        typeof parsed.stage3QuoteStyle === 'string' && parsed.stage3QuoteStyle.trim()
+          ? parsed.stage3QuoteStyle
+          : DEFAULT_DRAFT.stage3QuoteStyle,
+      stage3AddImage:
+        typeof parsed.stage3AddImage === 'boolean'
+          ? parsed.stage3AddImage
+          : DEFAULT_DRAFT.stage3AddImage,
+      stage3ImageSize:
+        parsed.stage3ImageSize === 'sedang' || parsed.stage3ImageSize === 'thumbnail'
+          ? parsed.stage3ImageSize
+          : 'kecil',
+      stage3ImageSourceRule:
+        typeof parsed.stage3ImageSourceRule === 'string' && parsed.stage3ImageSourceRule.trim()
+          ? parsed.stage3ImageSourceRule
+          : DEFAULT_DRAFT.stage3ImageSourceRule,
+      stage3OutputFormat:
+        parsed.stage3OutputFormat === 'plain text' || parsed.stage3OutputFormat === 'html'
+          ? parsed.stage3OutputFormat
+          : 'markdown',
+      stage3DirectCopyNoWrapper:
+        typeof parsed.stage3DirectCopyNoWrapper === 'boolean'
+          ? parsed.stage3DirectCopyNoWrapper
+          : DEFAULT_DRAFT.stage3DirectCopyNoWrapper,
     };
   } catch {
     return DEFAULT_DRAFT;
@@ -491,9 +640,60 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
   ]);
 
   const stage3Prompt = useMemo(() => {
+    const actionPrimary = draft.stage3ActionPrimary.trim() || 'Sunting ulang';
+    const actionSecondary = draft.stage3ActionSecondary.trim();
+    const actionPhrase = actionSecondary
+      ? `${actionPrimary} dan ${actionSecondary}`
+      : actionPrimary;
+
+    const cleanTones = draft.stage3Tones.map((t) => t.trim()).filter(Boolean);
+    const tonePhrase =
+      cleanTones.length === 0
+        ? 'hidup, bernas, dan natural'
+        : cleanTones.length === 1
+        ? cleanTones[0]
+        : cleanTones.length === 2
+        ? `${cleanTones[0]} dan ${cleanTones[1]}`
+        : `${cleanTones.slice(0, -1).join(', ')}, dan ${cleanTones[cleanTones.length - 1]}`;
+
+    const persona = draft.stage3Persona.trim() || 'editor';
+    const expertise = draft.stage3Expertise.trim();
+    const expertiseClause = expertise ? ` dalam bidang ${expertise}` : '';
+
+    const leadSentences: string[] = [
+      `${actionPhrase} artikel berikut agar terasa lebih ${tonePhrase} seperti tulisan ${persona} manusia berpengalaman${expertiseClause}.`,
+    ];
+
+    if (draft.stage3AddBullets) {
+      const style = draft.stage3BulletsStyle.trim() || 'point-point';
+      leadSentences.push(
+        `Berikan ${style} di masalah yang bisa dicerna lebih mudah dengan point.`
+      );
+    }
+    if (draft.stage3AddTable) {
+      const style = draft.stage3TableStyle.trim() || 'tabel';
+      leadSentences.push(
+        `Berikan ${style} di masalah yang lebih mudah dicerna dengan tabel.`
+      );
+    }
+    if (draft.stage3AddQuotes) {
+      const style = draft.stage3QuoteStyle.trim() || 'quotes/highlight';
+      leadSentences.push(
+        `Berikan ${style} di masalah yang lebih mudah diingat dengan quotes/highlight.`
+      );
+    }
+    if (draft.stage3AddImage) {
+      const imgSize = draft.stage3ImageSize || 'kecil';
+      const imgRule =
+        draft.stage3ImageSourceRule.trim() || 'boleh hanya url dari luar website';
+      leadSentences.push(
+        `Berikan gambar berukuran ${imgSize} di masalah yang lebih mudah dicerna dengan gambar. Gambar ${imgRule}.`
+      );
+    }
+
     const lines: string[] = [
       'Tugas untuk AI:',
-      'Sunting ulang artikel berikut agar terasa lebih hidup, bernas, dan natural seperti tulisan editor manusia berpengalaman.',
+      leadSentences.join(' '),
       '',
       'Instruksi Penyuntingan:',
     ];
@@ -527,15 +727,41 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
     }
 
     lines.push('');
+    lines.push(
+      `Output tanggapanmu harus berformat : ${draft.stage3OutputFormat} yang bisa dicopy paste langsung tanpa editing ke form text editor kembali.`
+    );
+    if (draft.stage3DirectCopyNoWrapper) {
+      lines.push(
+        'Catatan output: Berikan langsung isi artikel hasil suntingan saja tanpa kata pengantar, tanpa catatan penutup, dan tanpa pembungkus blok kode (```). Tidak perlu membuat heading H1 (#).'
+      );
+    }
+
+    lines.push('');
     lines.push('Teks:');
     lines.push(draft.stage3DraftText.trim() || '[tempel draf artikel di sini]');
 
     return lines.join('\n');
   }, [
+    draft.stage3ActionPrimary,
+    draft.stage3ActionSecondary,
+    draft.stage3Tones,
+    draft.stage3Persona,
+    draft.stage3Expertise,
+    draft.stage3AddBullets,
+    draft.stage3BulletsStyle,
+    draft.stage3AddTable,
+    draft.stage3TableStyle,
+    draft.stage3AddQuotes,
+    draft.stage3QuoteStyle,
+    draft.stage3AddImage,
+    draft.stage3ImageSize,
+    draft.stage3ImageSourceRule,
     draft.stage3RuleDeepen,
     draft.stage3RuleRhythm,
     draft.stage3RuleCleanAi,
     draft.stage3RulePreserveFacts,
+    draft.stage3OutputFormat,
+    draft.stage3DirectCopyNoWrapper,
     draft.stage3DraftText,
   ]);
 
@@ -618,9 +844,112 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
       stage3RuleRhythm: true,
       stage3RuleCleanAi: true,
       stage3RulePreserveFacts: true,
+      stage3ActionPrimary: DEFAULT_DRAFT.stage3ActionPrimary,
+      stage3ActionSecondary: DEFAULT_DRAFT.stage3ActionSecondary,
+      stage3Tones: DEFAULT_DRAFT.stage3Tones,
+      stage3Persona: DEFAULT_DRAFT.stage3Persona,
+      stage3Expertise: DEFAULT_DRAFT.stage3Expertise,
+      stage3AddBullets: DEFAULT_DRAFT.stage3AddBullets,
+      stage3BulletsStyle: DEFAULT_DRAFT.stage3BulletsStyle,
+      stage3AddTable: DEFAULT_DRAFT.stage3AddTable,
+      stage3TableStyle: DEFAULT_DRAFT.stage3TableStyle,
+      stage3AddQuotes: DEFAULT_DRAFT.stage3AddQuotes,
+      stage3QuoteStyle: DEFAULT_DRAFT.stage3QuoteStyle,
+      stage3AddImage: DEFAULT_DRAFT.stage3AddImage,
+      stage3ImageSize: DEFAULT_DRAFT.stage3ImageSize,
+      stage3ImageSourceRule: DEFAULT_DRAFT.stage3ImageSourceRule,
+      stage3OutputFormat: DEFAULT_DRAFT.stage3OutputFormat,
+      stage3DirectCopyNoWrapper: DEFAULT_DRAFT.stage3DirectCopyNoWrapper,
     }));
     setSelectedNoteSlug('');
     setCopyToast(null);
+  };
+
+  const toggleStage3Tone = (tone: string) => {
+    setDraft((prev) => {
+      const exists = prev.stage3Tones.includes(tone);
+      if (exists && prev.stage3Tones.length <= 1) {
+        return prev;
+      }
+      return {
+        ...prev,
+        stage3Tones: exists
+          ? prev.stage3Tones.filter((t) => t !== tone)
+          : [...prev.stage3Tones, tone],
+      };
+    });
+  };
+
+  const applyStage3ScenarioPreset = (
+    preset: 'editorial-lengkap' | 'esai-naratif' | 'panduan-scannable' | 'ringkas-plain'
+  ) => {
+    setDraft((prev) => {
+      switch (preset) {
+        case 'esai-naratif':
+          return {
+            ...prev,
+            stage3ActionPrimary: 'Sunting ulang',
+            stage3ActionSecondary: 'pertajam sudut pandangnya',
+            stage3Tones: ['hidup', 'mengalir', 'empatik', 'natural'],
+            stage3Persona: 'kolumnis',
+            stage3AddBullets: false,
+            stage3AddTable: false,
+            stage3AddQuotes: true,
+            stage3QuoteStyle: 'quotes/highlight',
+            stage3AddImage: false,
+            stage3OutputFormat: 'markdown',
+          };
+        case 'panduan-scannable':
+          return {
+            ...prev,
+            stage3ActionPrimary: 'Audit & poles',
+            stage3ActionSecondary: 'perkaya contoh nyatanya',
+            stage3Tones: ['bernas', 'informatif', 'ringkas'],
+            stage3Persona: 'praktisi',
+            stage3AddBullets: true,
+            stage3BulletsStyle: 'point-point',
+            stage3AddTable: true,
+            stage3TableStyle: 'tabel perbandingan',
+            stage3AddQuotes: true,
+            stage3QuoteStyle: 'quotes/highlight',
+            stage3AddImage: true,
+            stage3ImageSize: 'kecil',
+            stage3ImageSourceRule: 'boleh hanya url dari luar website',
+            stage3OutputFormat: 'markdown',
+          };
+        case 'ringkas-plain':
+          return {
+            ...prev,
+            stage3ActionPrimary: 'Ringkas & rapikan',
+            stage3ActionSecondary: '',
+            stage3Tones: ['natural', 'ringkas'],
+            stage3Persona: 'editor',
+            stage3AddBullets: false,
+            stage3AddTable: false,
+            stage3AddQuotes: false,
+            stage3AddImage: false,
+            stage3OutputFormat: 'plain text',
+          };
+        default:
+          return {
+            ...prev,
+            stage3ActionPrimary: 'Sunting ulang',
+            stage3ActionSecondary: 'kembangkan',
+            stage3Tones: ['hidup', 'bernas', 'natural'],
+            stage3Persona: 'editor',
+            stage3AddBullets: true,
+            stage3BulletsStyle: 'point-point',
+            stage3AddTable: true,
+            stage3TableStyle: 'tabel',
+            stage3AddQuotes: true,
+            stage3QuoteStyle: 'quotes/highlight',
+            stage3AddImage: true,
+            stage3ImageSize: 'kecil',
+            stage3ImageSourceRule: 'boleh hanya url dari luar website',
+            stage3OutputFormat: 'markdown',
+          };
+      }
+    });
   };
 
   const handleLoadNoteToStage3 = (slug: string) => {
@@ -1858,6 +2187,384 @@ export const PromptBuilderPanel: React.FC<PromptBuilderPanelProps> = ({
                   }
                   className="w-full px-3 py-2.5 text-xs sm:text-sm font-mono leading-relaxed rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
                 />
+              </div>
+
+              {/* Skenario Penyuntingan, Keahlian Bidang, Elemen Visual & Format Output */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-display font-bold text-slate-900 dark:text-white">
+                    <Sparkles className="w-4 h-4 text-[var(--ml-accent-text)]" />
+                    <span>
+                      {en
+                        ? 'Scenario, Domain Expertise & Output Format'
+                        : 'Skenario Penyuntingan, Bidang Keahlian & Format Output'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        {
+                          id: 'editorial-lengkap',
+                          label: en ? 'Full Editorial' : 'Editorial Lengkap',
+                        },
+                        {
+                          id: 'esai-naratif',
+                          label: en ? 'Narrative Essay' : 'Esai Naratif',
+                        },
+                        {
+                          id: 'panduan-scannable',
+                          label: en ? 'Scannable Guide' : 'Panduan + Tabel',
+                        },
+                        {
+                          id: 'ringkas-plain',
+                          label: en ? 'Clean Plain Text' : 'Ringkas Plain Text',
+                        },
+                      ] as const
+                    ).map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => applyStage3ScenarioPreset(preset.id)}
+                        className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-[var(--ml-accent)] hover:text-[var(--ml-accent-text)] transition-colors"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 1. Aksi Utama + Aksi Tambahan */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="pb-stage3-action-primary"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      {en ? 'Primary Editing Action' : 'Tindakan Utama'}
+                    </label>
+                    <select
+                      id="pb-stage3-action-primary"
+                      value={draft.stage3ActionPrimary}
+                      onChange={(e) => updateField('stage3ActionPrimary', e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      {STAGE3_ACTION_PRIMARY_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="pb-stage3-action-secondary"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      {en ? 'Follow-up Action' : 'Pengembangan Lanjutan'}
+                    </label>
+                    <select
+                      id="pb-stage3-action-secondary"
+                      value={draft.stage3ActionSecondary}
+                      onChange={(e) => updateField('stage3ActionSecondary', e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      {STAGE3_ACTION_SECONDARY_OPTIONS.map((opt) => (
+                        <option key={opt.value || 'none'} value={opt.value}>
+                          {en ? opt.labelEn : opt.labelId}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* 2. Karakter Rasa Tulisan (multi-select) */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    {en
+                      ? 'Desired Tone & Feel (select one or more)'
+                      : 'Karakter Rasa Tulisan (pilih satu atau lebih)'}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {STAGE3_TONE_OPTIONS.map((tone) => {
+                      const active = draft.stage3Tones.includes(tone);
+                      return (
+                        <button
+                          key={tone}
+                          type="button"
+                          onClick={() => toggleStage3Tone(tone)}
+                          className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors ${
+                            active
+                              ? 'ml-accent-bg border-transparent shadow-2xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:border-slate-400'
+                          }`}
+                        >
+                          {tone}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 3. Peran Penulis + Input Form Bidang Keahlian */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-5">
+                    <label
+                      htmlFor="pb-stage3-persona"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1"
+                    >
+                      {en ? 'Experienced Human Persona' : 'Peran Manusia Berpengalaman'}
+                    </label>
+                    <select
+                      id="pb-stage3-persona"
+                      value={draft.stage3Persona}
+                      onChange={(e) => updateField('stage3Persona', e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    >
+                      {STAGE3_PERSONA_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-7 space-y-1.5">
+                    <label
+                      htmlFor="pb-stage3-expertise"
+                      className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+                    >
+                      {en ? 'Domain / Field of Expertise' : 'Dalam Bidang (Isian Form Bebas)'}
+                    </label>
+                    <input
+                      id="pb-stage3-expertise"
+                      type="text"
+                      value={draft.stage3Expertise}
+                      onChange={(e) => updateField('stage3Expertise', e.target.value)}
+                      placeholder={
+                        en ? 'e.g. elementary education...' : 'Misal: pendidikan dasar...'
+                      }
+                      className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--ml-accent)]"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {STAGE3_QUICK_EXPERTISE.map((item) => {
+                        const matched =
+                          draft.stage3Expertise.trim().toLowerCase() === item.toLowerCase();
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            onClick={() => updateField('stage3Expertise', item)}
+                            className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
+                              matched
+                                ? 'ml-accent-bg border-transparent'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                            }`}
+                          >
+                            {item}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Elemen Pelengkap Konten (Poin, Tabel, Quotes/Highlight, Gambar) */}
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                  <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                    {en
+                      ? 'Content Clarity Elements (include where helpful)'
+                      : 'Elemen Penyajian Masalah yang Mudah Dicerna'}
+                  </span>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {/* Point-point */}
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-1.5">
+                      <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.stage3AddBullets}
+                          onChange={(e) => updateField('stage3AddBullets', e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                        />
+                        <span>
+                          <strong>Point-point:</strong> untuk bagian yang lebih mudah dicerna
+                          dengan daftar poin.
+                        </span>
+                      </label>
+                      {draft.stage3AddBullets && (
+                        <select
+                          aria-label={en ? 'Bullet list style' : 'Jenis daftar poin'}
+                          value={draft.stage3BulletsStyle}
+                          onChange={(e) => updateField('stage3BulletsStyle', e.target.value)}
+                          className="w-full px-2.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                        >
+                          <option value="point-point">point-point</option>
+                          <option value="daftar poin bernomor">daftar poin bernomor</option>
+                          <option value="checklist langkah praktis">checklist langkah praktis</option>
+                        </select>
+                      )}
+                    </div>
+
+                    {/* Tabel */}
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-1.5">
+                      <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.stage3AddTable}
+                          onChange={(e) => updateField('stage3AddTable', e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                        />
+                        <span>
+                          <strong>Tabel:</strong> untuk perbandingan/data yang lebih mudah dicerna
+                          dengan tabel.
+                        </span>
+                      </label>
+                      {draft.stage3AddTable && (
+                        <select
+                          aria-label={en ? 'Table style' : 'Jenis tabel'}
+                          value={draft.stage3TableStyle}
+                          onChange={(e) => updateField('stage3TableStyle', e.target.value)}
+                          className="w-full px-2.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                        >
+                          <option value="tabel">tabel</option>
+                          <option value="tabel perbandingan">tabel perbandingan</option>
+                          <option value="tabel ringkasan praktis">tabel ringkasan praktis</option>
+                        </select>
+                      )}
+                    </div>
+
+                    {/* Quotes / Highlight */}
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-1.5">
+                      <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.stage3AddQuotes}
+                          onChange={(e) => updateField('stage3AddQuotes', e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                        />
+                        <span>
+                          <strong>Quotes / Highlight:</strong> untuk inti gagasan yang perlu mudah
+                          diingat pembaca.
+                        </span>
+                      </label>
+                      {draft.stage3AddQuotes && (
+                        <select
+                          aria-label={en ? 'Quote/highlight style' : 'Jenis quotes/highlight'}
+                          value={draft.stage3QuoteStyle}
+                          onChange={(e) => updateField('stage3QuoteStyle', e.target.value)}
+                          className="w-full px-2.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                        >
+                          <option value="quotes/highlight">quotes/highlight</option>
+                          <option value="blockquote kutipan penting">
+                            blockquote kutipan penting
+                          </option>
+                          <option value="highlight poin kunci">highlight poin kunci</option>
+                        </select>
+                      )}
+                    </div>
+
+                    {/* Gambar */}
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5 space-y-1.5">
+                      <label className="flex items-start gap-2 text-xs text-slate-800 dark:text-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={draft.stage3AddImage}
+                          onChange={(e) => updateField('stage3AddImage', e.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                        />
+                        <span>
+                          <strong>Gambar:</strong> sisipkan gambar pendukung di bagian yang lebih
+                          mudah dipahami secara visual.
+                        </span>
+                      </label>
+                      {draft.stage3AddImage && (
+                        <div className="space-y-1.5 pt-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 shrink-0">
+                              {en ? 'Size:' : 'Ukuran:'}
+                            </span>
+                            {(['kecil', 'sedang', 'thumbnail'] as const).map((sz) => (
+                              <button
+                                key={sz}
+                                type="button"
+                                onClick={() => updateField('stage3ImageSize', sz)}
+                                className={`px-2 py-0.5 text-[10px] font-medium rounded border transition-colors ${
+                                  draft.stage3ImageSize === sz
+                                    ? 'ml-accent-bg border-transparent'
+                                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                {sz}
+                              </button>
+                            ))}
+                          </div>
+                          <select
+                            aria-label={en ? 'External image URL rule' : 'Aturan sumber gambar'}
+                            value={draft.stage3ImageSourceRule}
+                            onChange={(e) => updateField('stage3ImageSourceRule', e.target.value)}
+                            className="w-full px-2.5 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200"
+                          >
+                            {STAGE3_IMAGE_SOURCE_OPTIONS.map((rule) => (
+                              <option key={rule} value={rule}>
+                                Gambar {rule}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 5. Format Output Copy-Paste Langsung */}
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                      {en
+                        ? 'Response Output Format (Direct Copy-Paste to Editor)'
+                        : 'Format Output Tanggapan AI (Siap Copy-Paste ke Text Editor)'}
+                    </span>
+                    <div className="inline-flex items-center gap-1 p-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
+                      {(
+                        [
+                          { id: 'markdown', label: 'Markdown' },
+                          { id: 'plain text', label: 'Plain Text' },
+                          { id: 'html', label: 'HTML' },
+                        ] as const
+                      ).map((fmt) => (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          onClick={() => updateField('stage3OutputFormat', fmt.id)}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors ${
+                            draft.stage3OutputFormat === fmt.id
+                              ? 'ml-accent-bg shadow-2xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                          }`}
+                        >
+                          {fmt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={draft.stage3DirectCopyNoWrapper}
+                      onChange={(e) =>
+                        updateField('stage3DirectCopyNoWrapper', e.target.checked)
+                      }
+                      className="mt-0.5 rounded border-slate-300 text-[var(--ml-accent)] focus:ring-[var(--ml-accent)]"
+                    />
+                    <span>
+                      {en
+                        ? 'Instruct AI to output clean article body directly (no intro/outro chatter, no ``` code wrapper, no H1).'
+                        : 'Minta AI mengeluarkan isi artikel langsung tanpa pengantar/penutup, tanpa bungkus ```, dan tanpa tag H1.'}
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4 space-y-2.5">
