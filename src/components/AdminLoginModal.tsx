@@ -61,12 +61,14 @@ interface AdminLoginModalProps {
   config: DevLogConfig;
   onClose: () => void;
   onAuthenticated: (session: AdminSession, rememberInLocalStorage: boolean) => void;
+  onOpenGuide?: () => void;
 }
 
 export function AdminLoginModal({
   config,
   onClose,
   onAuthenticated,
+  onOpenGuide,
 }: AdminLoginModalProps) {
   const en = isEnglishLang(config.site.language);
   const isD1Mode = config.storageMode === 'd1' && Boolean(config.d1.workerUrl.trim());
@@ -508,6 +510,20 @@ export function AdminLoginModal({
             </button>
           </div>
         </form>
+
+        {onOpenGuide && (
+          <div className="mt-4 pt-3.5 border-t border-slate-200 dark:border-slate-800 text-center">
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline underline-offset-4"
+            >
+              {en
+                ? 'Setting up your own blog for the first time? Open Setup Wizard'
+                : 'Baru pertama pasang blog sendiri? Buka Panduan Instalasi Mode Easy'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,8 @@
 import { BookOpen, Database, GitBranch, Lock, ShieldCheck } from 'lucide-react';
+import { useState } from 'react';
 import { isEnglishLang } from '../lib/i18n';
 import type { SiteLanguage } from '../types/note';
+import { EasyInstallWizard } from './EasyInstallWizard';
 
 interface GuideViewProps {
   language?: SiteLanguage;
@@ -9,18 +11,69 @@ interface GuideViewProps {
 
 export function GuideView({ language = 'id-ID', onOpenAdmin }: GuideViewProps) {
   const en = isEnglishLang(language);
+  const [viewMode, setViewMode] = useState<'wizard' | 'summary'>('wizard');
 
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 py-10">
-      <header className="mb-10 pb-6 border-b border-slate-200 dark:border-slate-800">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-          {en ? 'Architecture Overview & Quickstart Guide' : 'Ringkasan Arsitektur & Panduan Cepat'}
-        </p>
-        <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-white">
-          {en ? 'How Mind Log Works & Deployment' : 'Cara Kerja & Deploy Mind Log'}
-        </h1>
-        <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-300">
-          {en ? (
+      <header className="mb-8 pb-6 border-b border-slate-200 dark:border-slate-800 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              {viewMode === 'wizard'
+                ? en
+                  ? 'Mode Easy · Guided Setup & Prerequisites'
+                  : 'Mode Easy · Pemandu Prasarana & Instalasi'
+                : en
+                ? 'Architecture Overview & Quickstart Guide'
+                : 'Ringkasan Arsitektur & Panduan Cepat'}
+            </p>
+            <h1 className="text-2xl sm:text-3xl font-display font-bold text-slate-900 dark:text-white">
+              {viewMode === 'wizard'
+                ? en
+                  ? 'Set Up Your Own Blog Step by Step'
+                  : 'Pasang Blog Sendiri Langkah demi Langkah'
+                : en
+                ? 'How Mind Log Works & Deployment'
+                : 'Cara Kerja & Deploy Mind Log'}
+            </h1>
+          </div>
+
+          <div
+            className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700"
+            role="group"
+            aria-label={en ? 'Guide display mode' : 'Mode tampilan panduan'}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('wizard')}
+              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors min-h-[38px] whitespace-nowrap ${
+                viewMode === 'wizard'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {en ? 'Interactive Wizard' : 'Panduan Interaktif'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('summary')}
+              className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors min-h-[38px] whitespace-nowrap ${
+                viewMode === 'summary'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {en ? 'Quick Summary' : 'Ringkasan Teknis'}
+            </button>
+          </div>
+        </div>
+
+        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300">
+          {viewMode === 'wizard'
+            ? en
+              ? 'Follow the easy checklist below to prepare your accounts, generate a ready-to-use config file without editing code, and test your setup live.'
+              : 'Ikuti panduan santai di bawah ini untuk menyiapkan akun prasarana, membuat file config siap pakai tanpa mengetik kode, dan mengecek hasilnya secara otomatis.'
+            : en ? (
             <>
               Complete step-by-step instructions are available in{' '}
               <code className="font-mono text-xs">doku.install.md</code> and{' '}
@@ -36,6 +89,9 @@ export function GuideView({ language = 'id-ID', onOpenAdmin }: GuideViewProps) {
         </p>
       </header>
 
+      {viewMode === 'wizard' ? (
+        <EasyInstallWizard en={en} onOpenAdmin={onOpenAdmin} />
+      ) : (
       <div className="space-y-8">
         <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60">
           <div className="flex items-center gap-2.5 mb-3">
@@ -184,6 +240,7 @@ export function GuideView({ language = 'id-ID', onOpenAdmin }: GuideViewProps) {
           </button>
         </div>
       </div>
+      )}
     </main>
   );
 }

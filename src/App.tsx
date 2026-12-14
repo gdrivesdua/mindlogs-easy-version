@@ -1088,9 +1088,23 @@ export default function App() {
                   </a>
                 </>
               ) : (
-                <span className="text-slate-400 dark:text-slate-500">
-                  {en ? 'Mode Easy · Cozy Writing Space' : 'Mode Easy · Ruang Menulis Santai'}
-                </span>
+                <>
+                  <a
+                    href={buildPageHref('guide', config.site.baseUrl)}
+                    onClick={(e) => {
+                      if (isPlainSpaClick(e)) {
+                        e.preventDefault();
+                        navigateUrl('guide');
+                      }
+                    }}
+                    className="font-medium text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    {en ? 'Setup Blog Guide' : 'Pasang Blog Sendiri'}
+                  </a>
+                  <span className="text-slate-400 dark:text-slate-500">
+                    {en ? 'Mode Easy · Cozy Writing Space' : 'Mode Easy · Ruang Menulis Santai'}
+                  </span>
+                </>
               )}
             </div>
 
@@ -1163,6 +1177,10 @@ export default function App() {
           config={config}
           onClose={() => setLoginModalOpen(false)}
           onAuthenticated={handleAuthenticated}
+          onOpenGuide={() => {
+            setLoginModalOpen(false);
+            navigateUrl('guide');
+          }}
         />
       )}
 
