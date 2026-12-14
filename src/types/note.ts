@@ -181,6 +181,11 @@ export type HeroFontId =
   | 'mono';
 
 export type ThemePaletteId =
+  | 'ceria'
+  | 'pop'
+  | 'mint'
+  | 'peach'
+  | 'lavender'
   | 'professional'
   | 'geeky'
   | 'macho'

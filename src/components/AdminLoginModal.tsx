@@ -87,6 +87,9 @@ export function AdminLoginModal({
   const [confirmInput, setConfirmInput] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [rememberToken, setRememberToken] = useState(false);
+  const [showDeveloperAuth, setShowDeveloperAuth] = useState(
+    () => isD1Mode || isGitHubConfigured
+  );
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const devPreview = isDevPreviewEnvironment();
@@ -182,8 +185,8 @@ export function AdminLoginModal({
         if (secretInput.length < 12) {
           throw new Error(
             en
-              ? 'Initial Editor Room password must be at least 12 characters.'
-              : 'Password Editor Room pertama kali minimal 12 karakter.'
+              ? 'Initial Writing Studio password must be at least 12 characters.'
+              : 'Password Ruang Tulis pertama kali minimal 12 karakter.'
           );
         }
         if (secretInput !== confirmInput) {
@@ -206,7 +209,7 @@ export function AdminLoginModal({
 
       const valid = await verifyAdminPassphrase(secretInput, existingHash);
       if (!valid) {
-        throw new Error(en ? 'Incorrect Editor Room password.' : 'Password Editor Room salah.');
+        throw new Error(en ? 'Incorrect Writing Studio password.' : 'Password Ruang Tulis salah.');
       }
 
       resetLocalFailures();
@@ -254,11 +257,11 @@ export function AdminLoginModal({
               <h2 id="admin-login-title" className="text-lg font-display font-bold text-slate-900 dark:text-white">
                 {isFirstRunPassphraseSetup
                   ? en
-                    ? 'Create Editor Room Password'
-                    : 'Buat Password Editor Room'
+                    ? 'Create Writing Studio Password'
+                    : 'Buat Password Ruang Tulis'
                   : en
-                  ? 'Sign in to Editor Room'
-                  : 'Masuk ke Editor Room'}
+                  ? 'Sign in to Writing Studio'
+                  : 'Masuk ke Ruang Tulis'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isD1Mode
@@ -268,8 +271,8 @@ export function AdminLoginModal({
                   : isGitHubConfigured
                   ? `Repo: ${config.github.owner}/${config.github.repo}`
                   : en
-                  ? 'Local Preview Mode (Zero Database)'
-                  : 'Mode Pratinjau Lokal (Zero Database)'}
+                  ? 'Your private writing space in this browser'
+                  : 'Ruang menulis pribadi di browser ini'}
               </p>
             </div>
           </div>
@@ -287,8 +290,8 @@ export function AdminLoginModal({
           <div className="mb-5 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/90 dark:bg-emerald-950/40 space-y-2.5">
             <p className="text-xs font-medium text-emerald-900 dark:text-emerald-200 leading-relaxed">
               {en
-                ? 'AI Studio / local dev environment detected. Enter Editor Room directly without waiting on Worker CORS or passwords.'
-                : 'Lingkungan Dev Preview AI Studio terdeteksi. Masuk langsung ke Editor Room tanpa hambatan password atau CORS Worker.'}
+                ? 'Quick preview mode ready! Enter your Writing Studio right away.'
+                : 'Mode pratinjau cepat siap! Kamu bisa langsung masuk ke Ruang Tulis.'}
             </p>
             <button
               type="button"
@@ -298,14 +301,39 @@ export function AdminLoginModal({
               <Zap className="w-4 h-4" />
               <span>
                 {en
-                  ? 'Enter Editor Room Now (Dev Preview)'
-                  : 'Masuk Langsung Editor Room (Dev Preview)'}
+                  ? 'Open Writing Studio Now'
+                  : 'Masuk ke Ruang Tulis Sekarang'}
               </span>
             </button>
           </div>
         )}
 
-        {!isD1Mode && allowPassphraseTab && (
+        {!isD1Mode && allowPassphraseTab && !isGitHubConfigured && (
+          <div className="mb-3 flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDeveloperAuth((prev) => {
+                  const next = !prev;
+                  if (!next) setAuthTab('passphrase');
+                  return next;
+                });
+                setErrorMsg(null);
+              }}
+              className="text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 underline underline-offset-2"
+            >
+              {showDeveloperAuth
+                ? en
+                  ? 'Hide Developer Options'
+                  : 'Sembunyikan Opsi Pengembang'
+                : en
+                ? 'Developer Options (GitHub PAT)'
+                : 'Opsi Pengembang (GitHub PAT)'}
+            </button>
+          </div>
+        )}
+
+        {!isD1Mode && allowPassphraseTab && (isGitHubConfigured || showDeveloperAuth) && (
           <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 mb-5">
             <button
               type="button"
@@ -342,8 +370,8 @@ export function AdminLoginModal({
           {isFirstRunPassphraseSetup && (
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed p-3 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
               {en
-                ? 'No Editor Room password has been set yet. Create a strong unique password (min. 12 characters, never reuse personal passwords) to secure the local workspace with 210,000-iteration PBKDF2 hashing.'
-                : 'Belum ada password Editor Room yang ditetapkan. Buat password unik yang kuat (min. 12 karakter, jangan pakai ulang password pribadi) untuk mengamankan workspace lokal dengan hash PBKDF2 210.000 iterasi.'}
+                ? 'Create a unique password (min. 12 characters) so only you can write and change your blog settings on this device.'
+                : 'Buat password unik (min. 12 karakter) supaya cuma kamu yang bisa menulis dan mengubah tampilan blog di perangkat ini.'}
             </p>
           )}
 
@@ -355,11 +383,11 @@ export function AdminLoginModal({
                 ? 'GitHub Fine-Grained Personal Access Token'
                 : isFirstRunPassphraseSetup
                 ? en
-                  ? 'New Editor Room Password (min. 12 chars)'
-                  : 'Password Editor Room Baru (min. 12 karakter)'
+                  ? 'New Writing Studio Password (min. 12 chars)'
+                  : 'Password Ruang Tulis Baru (min. 12 karakter)'
                 : en
-                ? 'Editor Room Password'
-                : 'Password Editor Room'}
+                ? 'Writing Studio Password'
+                : 'Password Ruang Tulis'}
             </label>
             <div className="relative">
               <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -401,7 +429,7 @@ export function AdminLoginModal({
           {isFirstRunPassphraseSetup && (
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                {en ? 'Confirm Editor Room Password' : 'Ulangi Password Editor Room'}
+                {en ? 'Confirm Writing Studio Password' : 'Ulangi Password Ruang Tulis'}
               </label>
               <input
                 type={showSecret ? 'text' : 'password'}
@@ -475,8 +503,8 @@ export function AdminLoginModal({
                   ? 'Save & Sign In'
                   : 'Simpan & Masuk'
                 : en
-                ? 'Enter Editor Room'
-                : 'Masuk Editor Room'}
+                ? 'Open Writing Studio'
+                : 'Masuk Ruang Tulis'}
             </button>
           </div>
         </form>

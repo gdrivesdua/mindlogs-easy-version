@@ -3,8 +3,10 @@ import {
   CheckCircle2,
   Code2,
   Info,
+  Lock,
   Plus,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -14,6 +16,7 @@ import {
   normalizeCustomSnippetsConfig,
 } from '../lib/customSnippets';
 import { isEnglishLang } from '../lib/i18n';
+import { validateCustomScriptProof } from '../lib/proProofValidation';
 import type { AdminSession, CustomSnippetsConfig, DevLogConfig } from '../types/note';
 
 interface CustomSnippetsTabProps {
@@ -109,12 +112,16 @@ export function CustomSnippetsTab({
     () => analyzeHtmlSnippet(form.bodyHtml, 'body', en),
     [form.bodyHtml, en]
   );
+  const proofResult = useMemo(
+    () => validateCustomScriptProof(form.headHtml, form.bodyHtml, en),
+    [form.headHtml, form.bodyHtml, en]
+  );
 
   const handleInsertPreset = (preset: SnippetPreset) => {
     setFeedback(null);
     updateForm((prev) => ({
       ...prev,
-      enabled: true,
+      enabled: false,
       headHtml: preset.headCode
         ? appendSnippet(prev.headHtml, preset.headCode).slice(0, MAX_CUSTOM_SNIPPET_CHARS)
         : prev.headHtml,
@@ -125,8 +132,8 @@ export function CustomSnippetsTab({
     setFeedback({
       type: 'ok',
       text: en
-        ? `Inserted "${preset.label}" template. Replace placeholder IDs (e.g. G-XXXXXXXXXX) and click Save Snippets.`
-        : `Template "${preset.label}" ditambahkan. Ganti ID placeholder (misal G-XXXXXXXXXX) lalu klik Simpan Snippet.`,
+        ? `Inserted "${preset.label}" template. Replace all placeholder IDs (e.g. G-XXXXXXXXXX) with your real code to unlock public activation.`
+        : `Template "${preset.label}" ditambahkan. Ganti semua ID placeholder (misal G-XXXXXXXXXX) dengan kode asli Anda untuk membuka kunci aktivasi.`,
     });
   };
 
@@ -140,6 +147,18 @@ export function CustomSnippetsTab({
         text: en
           ? `Each snippet slot is limited to ${MAX_CUSTOM_SNIPPET_CHARS.toLocaleString()} characters.`
           : `Setiap slot snippet dibatasi maksimal ${MAX_CUSTOM_SNIPPET_CHARS.toLocaleString()} karakter.`,
+      });
+      return;
+    }
+
+    if (form.enabled && !proofResult.valid) {
+      setFeedback({
+        type: 'err',
+        text:
+          proofResult.issues[0] ||
+          (en
+            ? 'Gate 2 Locked: Replace placeholders and pass all Custom Script checks before activating.'
+            : 'Gerbang Ke-2 Terkunci: Lengkapi bukti skrip asli dan lolos semua pemeriksaan sebelum mengaktifkan.'),
       });
       return;
     }
@@ -229,12 +248,74 @@ export function CustomSnippetsTab({
       )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
+        {/* Gate 2 Custom Script Proof Status Card */}
+        <section
+          className={`rounded-xl border p-4 space-y-2.5 ${
+            proofResult.valid
+              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/75 dark:bg-emerald-950/25'
+              : 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {proofResult.valid ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              )}
+              <h4 className="text-xs sm:text-sm font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Gate 2: Custom Script Validity & Safety Check'
+                  : 'Gerbang Ke-2: Validasi Bukti & Keamanan Custom Script'}
+              </h4>
+            </div>
+            <span
+              className={`text-[11px] font-bold ${
+                proofResult.valid
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              {proofResult.valid
+                ? en
+                  ? 'Verified Ready ✓'
+                  : 'Terverifikasi Siap ✓'
+                : en
+                ? 'Activation Locked'
+                : 'Aktivasi Terkunci'}
+            </span>
+          </div>
+
+          {proofResult.valid ? (
+            <p className="text-xs text-emerald-900 dark:text-emerald-200">
+              {en ? 'Verified elements:' : 'Elemen terverifikasi:'}{' '}
+              <span className="font-semibold">{proofResult.summary.join(' · ')}</span>
+            </p>
+          ) : (
+            <ul className="space-y-1 text-xs text-amber-950 dark:text-amber-200">
+              {proofResult.issues.map((issue, idx) => (
+                <li key={idx} className="flex items-start gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>{issue}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         {/* Toggles + Quick Presets */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/75 p-5 space-y-4">
           <div className="space-y-3">
-            <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+            <label
+              className={`flex items-start gap-2.5 text-xs ${
+                !proofResult.valid && !form.enabled
+                  ? 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : 'text-slate-800 dark:text-slate-200 cursor-pointer'
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={!proofResult.valid && !form.enabled}
                 checked={form.enabled}
                 onChange={(e) =>
                   updateForm((p) => ({ ...p, enabled: e.target.checked }))

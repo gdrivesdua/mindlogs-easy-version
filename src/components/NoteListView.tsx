@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronLeft, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpRight, BookOpen, ChevronLeft, ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isEnglishLang } from '../lib/i18n';
 import { extractNoteThumbnail } from '../lib/markdown';
@@ -10,24 +10,35 @@ import {
   resolveSitePathPrefix,
   resolveTagHubDescription,
 } from '../lib/seo';
+import {
+  getNoteMood,
+  getNoteReactions,
+  REACTION_EMOJI_OPTIONS,
+  TEEN_PROGRESS_EVENT,
+  toggleNoteReaction,
+  WRITING_MOODS,
+} from '../lib/teenProgress';
 import { useResolvedHeroStyle } from '../lib/useHourlyHeroStyle';
 import type { DevLogConfig, Note } from '../types/note';
 import { HeroSection } from './HeroSection';
 
 function NoteCardThumbnail({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return null;
 
   return (
-    <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/60 shadow-2xs">
-      <img
-        src={src}
-        alt={alt}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
-      />
+    <div className="w-24 h-24 sm:w-28 sm:h-28 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800/60 shadow-2xs flex items-center justify-center">
+      {failed ? (
+        <BookOpen className="w-6 h-6 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full h-full object-cover object-center transition-transform duration-200 group-hover:scale-105"
+        />
+      )}
     </div>
   );
 }
@@ -74,11 +85,23 @@ export function NoteListView({
     return new URLSearchParams(window.location.search).get('q') || '';
   });
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
+  const [moodFilter, setMoodFilter] = useState<string>('');
+  const [reactionTick, setReactionTick] = useState(0);
   const [currentPage, setCurrentPage] = useState(() => {
     if (typeof window === 'undefined') return 1;
     const raw = Number(new URLSearchParams(window.location.search).get('page'));
     return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
   });
+
+  useEffect(() => {
+    const sync = () => setReactionTick((n) => n + 1);
+    window.addEventListener(TEEN_PROGRESS_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(TEEN_PROGRESS_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const en = isEnglishLang(config.site.language);
   const pageSize = Math.max(2, config.site.notesPerPage || 5);
@@ -92,6 +115,10 @@ export function NoteListView({
         !n.tags.some((t) => t.toLowerCase() === selectedTag.toLowerCase())
       ) {
         return false;
+      }
+      if (moodFilter) {
+        const noteMood = getNoteMood(n);
+        if (!noteMood || noteMood.id !== moodFilter) return false;
       }
       if (!q) return true;
       if (q.startsWith('#')) {
@@ -109,7 +136,7 @@ export function NoteListView({
         ? b.updatedAt.localeCompare(a.updatedAt)
         : a.updatedAt.localeCompare(b.updatedAt)
     );
-  }, [notes, selectedTag, query, sortOrder]);
+  }, [notes, selectedTag, moodFilter, query, sortOrder, reactionTick]);
 
   const popularTags = useMemo(() => {
     const counts = new Map<string, number>();
@@ -163,7 +190,7 @@ export function NoteListView({
       return;
     }
     setCurrentPage(1);
-  }, [query, selectedTag, sortOrder, pageSize]);
+  }, [query, selectedTag, moodFilter, sortOrder, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredNotes.length / pageSize));
   const safePage = Math.min(currentPage, totalPages);
@@ -329,8 +356,8 @@ export function NoteListView({
     config.site.heroKicker.trim() ||
     `${backendLabel} · ${
       en
-        ? 'Partial AES-GCM Encryption · Auto-SEO JSON-LD'
-        : 'Enkripsi Parsial AES-GCM · Auto-SEO JSON-LD'
+        ? 'Personal Stories & Creative Notes'
+        : 'Ruang Cerita & Catatan Kreatif'
     }`;
 
   const effectiveHeroStyle = useResolvedHeroStyle(config.site.heroStyle || 'default');
@@ -383,17 +410,73 @@ export function NoteListView({
         </div>
       </div>
 
-      {selectedTag && (
+      {/* Mood Filter Bar */}
+      <div
+        role="group"
+        aria-label={en ? 'Filter by writing mood' : 'Filter suasana tulisan'}
+        className="flex flex-wrap items-center gap-1.5"
+      >
+        <button
+          type="button"
+          onClick={() => setMoodFilter('')}
+          aria-pressed={!moodFilter}
+          className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors min-h-[34px] ${
+            !moodFilter
+              ? 'ml-accent-bg border-transparent'
+              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          {en ? 'All Moods' : 'Semua Mood'}
+        </button>
+        {WRITING_MOODS.map((m) => {
+          const active = moodFilter === m.id;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setMoodFilter((prev) => (prev === m.id ? '' : m.id))}
+              aria-pressed={active}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors min-h-[34px] ${
+                active
+                  ? 'ml-accent-bg border-transparent'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <span aria-hidden="true">{m.emoji}</span>
+              <span>{en ? m.labelEn : m.labelId}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {(selectedTag || moodFilter) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
           <span>
-            {en ? 'Active topic filter:' : 'Filter topik aktif:'}{' '}
-            <strong className="ml-accent-text">#{selectedTag}</strong>
+            {selectedTag && (
+              <>
+                {en ? 'Active topic filter:' : 'Filter topik aktif:'}{' '}
+                <strong className="ml-accent-text">#{selectedTag}</strong>
+              </>
+            )}
+            {selectedTag && moodFilter && <span aria-hidden="true"> · </span>}
+            {moodFilter && (
+              <span>
+                Mood:{' '}
+                <strong>
+                  {WRITING_MOODS.find((m) => m.id === moodFilter)?.emoji}{' '}
+                  {en
+                    ? WRITING_MOODS.find((m) => m.id === moodFilter)?.labelEn
+                    : WRITING_MOODS.find((m) => m.id === moodFilter)?.labelId}
+                </strong>
+              </span>
+            )}
           </span>
           <a
             href={buildPageHref('home', config.site.baseUrl)}
             onClick={(e) => {
               if (isPlainSpaClick(e)) {
                 e.preventDefault();
+                setMoodFilter('');
                 onSelectTag('');
               }
             }}
@@ -535,6 +618,8 @@ export function NoteListView({
               const flowEnabled = hasUserScrolled && !prefersReducedMotion;
               const isRevealed = !flowEnabled || revealedSlugs.has(note.slug);
               const isFlowActive = flowEnabled && activeFlowSlug === note.slug;
+              const noteMood = getNoteMood(note);
+              const reactions = getNoteReactions(note.slug);
 
               return (
                 <article
@@ -554,7 +639,7 @@ export function NoteListView({
                   }
                   className={`relative py-7 first:pt-6 last:pb-6 group ${
                     flowEnabled
-                      ? 'transition-[opacity,transform,background-color] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] px-3 -mx-3 rounded-xl'
+                      ? 'transition-[opacity,transform,background-color] duration-200 ease-out px-3 -mx-3 rounded-xl'
                       : ''
                   } ${
                     isRevealed ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-5'
@@ -564,16 +649,6 @@ export function NoteListView({
                       : ''
                   }`}
                 >
-                  {flowEnabled && (
-                    <span
-                      aria-hidden="true"
-                      className={`pointer-events-none absolute left-0 top-6 bottom-6 w-[3px] rounded-full bg-[var(--ml-accent)] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                        isFlowActive
-                          ? 'opacity-100 scale-y-100'
-                          : 'opacity-0 scale-y-50 group-hover:opacity-70 group-hover:scale-y-90'
-                      }`}
-                    />
-                  )}
                   <a
                     href={noteHref}
                     onClick={(e) => {
@@ -582,14 +657,35 @@ export function NoteListView({
                         onOpenNote(note.slug);
                       }
                     }}
-                    className={`w-full text-left block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-lg ${
-                      flowEnabled
-                        ? 'transition-transform duration-300 ease-out group-hover:translate-x-1'
-                        : ''
-                    }`}
+                    className="w-full text-left block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)] rounded-lg"
                   >
                     <div className="flex items-start justify-between gap-4 sm:gap-6">
                       <div className="flex-1 min-w-0">
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                          {noteMood && (
+                            <>
+                              <span className="font-medium text-slate-700 dark:text-slate-300">
+                                {noteMood.emoji} {en ? noteMood.labelEn : noteMood.labelId}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                            </>
+                          )}
+                          <span>
+                            {note.readingTimeMin} {en ? 'min read' : 'mnt baca'}
+                          </span>
+                          {note.tags.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="ml-accent-text font-medium">
+                                {note.tags
+                                  .slice(0, 2)
+                                  .map((t) => `#${t}`)
+                                  .join(' · ')}
+                              </span>
+                            </>
+                          )}
+                        </p>
+
                         <div className="flex items-start justify-between gap-3">
                           <h2
                             className={`text-xl sm:text-2xl font-display font-bold tracking-tight transition-colors ${
@@ -602,7 +698,7 @@ export function NoteListView({
                           </h2>
                           {!thumbnailUrl && (
                             <ArrowUpRight
-                              className={`w-5 h-5 shrink-0 mt-1 transition-transform duration-300 ${
+                              className={`w-5 h-5 shrink-0 mt-1 transition-transform duration-200 ${
                                 isFlowActive
                                   ? 'text-[var(--ml-accent-text)] translate-x-0.5 -translate-y-0.5'
                                   : 'text-slate-400 group-hover:text-[var(--ml-accent-text)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5'
@@ -611,7 +707,7 @@ export function NoteListView({
                           )}
                         </div>
 
-                        <p className="mt-2.5 text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl line-clamp-3">
+                        <p className="mt-2 text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-3xl line-clamp-3">
                           {note.summary}
                         </p>
                       </div>
@@ -621,6 +717,35 @@ export function NoteListView({
                       )}
                     </div>
                   </a>
+
+                  {/* Interactive Emoji Reaction Strip */}
+                  <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+                    {REACTION_EMOJI_OPTIONS.map((emoji) => {
+                      const count = reactions.counts[emoji] || 0;
+                      const reacted = reactions.userReacted.includes(emoji);
+                      return (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleNoteReaction(note.slug, emoji);
+                            setReactionTick((n) => n + 1);
+                          }}
+                          aria-pressed={reacted}
+                          aria-label={`${emoji} (${count})`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs rounded-lg border transition-colors min-h-[32px] tabular-nums ${
+                            reacted
+                              ? 'border-[var(--ml-accent)] bg-[var(--ml-accent-soft)] text-slate-900 dark:text-white font-semibold'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <span aria-hidden="true">{emoji}</span>
+                          {count > 0 && <span>{count}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </article>
               );
             })}

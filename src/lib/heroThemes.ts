@@ -1090,6 +1090,11 @@ function adjustHexForContrast(
 }
 
 const PALETTE_PRIMARY_HEX: Record<ThemePaletteId, { primary: string; secondary?: string }> = {
+  ceria: { primary: '#0284c7', secondary: '#eab308' },
+  pop: { primary: '#e11d48', secondary: '#a855f7' },
+  mint: { primary: '#059669', secondary: '#14b8a6' },
+  peach: { primary: '#ea580c', secondary: '#f59e0b' },
+  lavender: { primary: '#9333ea', secondary: '#ec4899' },
   professional: { primary: '#2563eb' },
   geeky: { primary: '#059669' },
   macho: { primary: '#c2410c' },

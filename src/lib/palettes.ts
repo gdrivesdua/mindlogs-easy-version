@@ -13,7 +13,110 @@ export interface PaletteDefinition {
   colors: string[];
 }
 
+export const EASY_MAIN_THEME_IDS: ThemePaletteId[] = [
+  'ceria',
+  'pop',
+  'mint',
+  'peach',
+  'lavender',
+];
+
+export const EASY_THEME_META: Record<ThemePaletteId, { nameId: string; nameEn: string }> = {
+  ceria: { nameId: 'Ceria', nameEn: 'Cheerful' },
+  pop: { nameId: 'Pop', nameEn: 'Pop' },
+  mint: { nameId: 'Mint', nameEn: 'Mint' },
+  peach: { nameId: 'Peach', nameEn: 'Peach' },
+  lavender: { nameId: 'Lavender', nameEn: 'Lavender' },
+  professional: { nameId: 'Biru Tenang', nameEn: 'Calm Blue' },
+  youthful: { nameId: 'Toska Segar', nameEn: 'Fresh Teal' },
+  modern: { nameId: 'Biru Malam', nameEn: 'Night Blue' },
+  geeky: { nameId: 'Hijau Hutan', nameEn: 'Forest Green' },
+  feminist: { nameId: 'Berry Manis', nameEn: 'Sweet Berry' },
+  macho: { nameId: 'Kopi Hangat', nameEn: 'Warm Roast' },
+  wordpress: { nameId: 'Langit Studio', nameEn: 'Studio Sky' },
+  'superman-1': { nameId: 'Biru Hero', nameEn: 'Hero Blue' },
+  'superman-2': { nameId: 'Merah Hero', nameEn: 'Hero Red' },
+  'superman-3': { nameId: 'Surya Cerah', nameEn: 'Sunny Flare' },
+  'somewhere-in-time': { nameId: 'Neon Retro', nameEn: 'Retro Neon' },
+  'seventh-son': { nameId: 'Salju Biru', nameEn: 'Frost Blue' },
+  powerslave: { nameId: 'Emas Gurun', nameEn: 'Desert Gold' },
+  'live-after-death': { nameId: 'Kilat Ungu', nameEn: 'Violet Spark' },
+  'the-trooper': { nameId: 'Merah Berani', nameEn: 'Bold Crimson' },
+  'final-frontier': { nameId: 'Galaksi', nameEn: 'Galaxy' },
+  'dance-of-death': { nameId: 'Mawar Gelap', nameEn: 'Velvet Rose' },
+  'appetite-for-destruction': { nameId: 'Api Senja', nameEn: 'Sunset Flame' },
+  'use-your-illusion-i': { nameId: 'Kuning Senja', nameEn: 'Golden Dusk' },
+  'use-your-illusion-ii': { nameId: 'Samudra', nameEn: 'Ocean Deep' },
+};
+
+export function getEasyThemeName(paletteId: ThemePaletteId, en = false): string {
+  const meta = EASY_THEME_META[paletteId];
+  if (meta) return en ? meta.nameEn : meta.nameId;
+  const def = THEME_PALETTES.find((p) => p.id === paletteId);
+  return (en ? def?.nameEn : def?.name) ?? paletteId;
+}
+
 export const THEME_PALETTES: PaletteDefinition[] = [
+  {
+    id: 'ceria',
+    name: 'Ceria (Biru Langit & Kuning)',
+    nameEn: 'Cheerful (Sky Blue & Sunny)',
+    persona: 'Ceria',
+    category: 'standard',
+    description: 'Putih cerah dengan biru langit dan kuning lembut yang hangat dan penuh semangat.',
+    descriptionEn: 'Bright white with sky blue and soft yellow for a cheerful, happy vibe.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#07131E',
+    colors: ['#FFFFFF', '#38BDF8', '#FACC15', '#0284C7', '#FEF08A'],
+  },
+  {
+    id: 'pop',
+    name: 'Pop (Coral & Ungu Muda)',
+    nameEn: 'Pop (Bright Coral & Lilac)',
+    persona: 'Pop',
+    category: 'standard',
+    description: 'Enerjik dan berani dengan paduan coral pink cerah dan ungu muda yang seru.',
+    descriptionEn: 'Energetic and playful mix of bright coral pink and soft purple.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#140912',
+    colors: ['#FFFFFF', '#FB7185', '#E11D48', '#C084FC', '#FECDD3'],
+  },
+  {
+    id: 'mint',
+    name: 'Mint (Hijau Mint & Toska)',
+    nameEn: 'Mint (Fresh Mint & Soft Teal)',
+    persona: 'Mint',
+    category: 'standard',
+    description: 'Segar, ringan, dan bersih dengan perpaduan hijau mint dan tosca lembut.',
+    descriptionEn: 'Fresh, clean, and light blend of mint green and soft teal.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#061310',
+    colors: ['#FFFFFF', '#34D399', '#5EEAD4', '#059669', '#A7F3D0'],
+  },
+  {
+    id: 'peach',
+    name: 'Peach (Oranye & Krem Hangat)',
+    nameEn: 'Peach (Warm Peach & Cream)',
+    persona: 'Peach',
+    category: 'standard',
+    description: 'Hangat, manis, dan bersahabat dengan sentuhan oranye peach serta krem lembut.',
+    descriptionEn: 'Warm, sweet, and friendly blend of peach orange and soft cream.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#160D07',
+    colors: ['#FFFFFF', '#FB923C', '#EA580C', '#FDE68A', '#FED7AA'],
+  },
+  {
+    id: 'lavender',
+    name: 'Lavender (Ungu & Pink Lembut)',
+    nameEn: 'Lavender (Soft Lavender & Pink)',
+    persona: 'Lavender',
+    category: 'standard',
+    description: 'Kreatif, lembut, dan ceria dengan nuansa ungu lavender dan pink manis.',
+    descriptionEn: 'Dreamy, creative, and calm mix of lavender purple and soft pink.',
+    lightCanvas: '#FFFFFF',
+    darkCanvas: '#100A19',
+    colors: ['#FFFFFF', '#A855F7', '#F472B6', '#C084FC', '#FBCFE8'],
+  },
   {
     id: 'professional',
     name: 'Profesional (Cobalt & Slate)',
@@ -372,6 +475,9 @@ export function resolveLogoVariant(
   switch (palette) {
     case 'geeky':
       return 'auto-terminal';
+    case 'pop':
+    case 'peach':
+    case 'lavender':
     case 'feminist':
     case 'youthful':
       return 'auto-editorial';
@@ -390,6 +496,8 @@ export function resolveLogoVariant(
     case 'superman-2':
     case 'superman-3':
       return 'auto-industrial';
+    case 'ceria':
+    case 'mint':
     case 'professional':
     case 'modern':
     case 'wordpress':

@@ -25,6 +25,7 @@ export interface BrandLogoProps {
   logoSloganFont?: LogoSloganFontId;
   logoWordmarkMode?: LogoWordmarkMode;
   compactMobile?: boolean;
+  alwaysShowSloganPreview?: boolean;
   previewTheme?: 'light' | 'dark';
   className?: string;
 }
@@ -39,6 +40,7 @@ export function BrandLogo({
   logoSloganFont = 'auto',
   logoWordmarkMode = 'solid',
   compactMobile = false,
+  alwaysShowSloganPreview = false,
   previewTheme,
   className = '',
 }: BrandLogoProps) {
@@ -79,6 +81,7 @@ export function BrandLogo({
       data-logo-variant={variant}
       data-slogan-layout={effectiveSloganLayout}
       data-compact={compactMobile ? 'true' : undefined}
+      data-preview={alwaysShowSloganPreview ? 'true' : undefined}
       style={cssVars}
       className={`ml-logo text-left ${className}`.trim()}
     >

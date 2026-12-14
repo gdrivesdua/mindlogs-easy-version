@@ -30,6 +30,13 @@ import {
   isPlainSpaClick,
 } from '../lib/seo';
 import { buildArticleSocialCopy } from '../lib/socialSeoCopy';
+import {
+  getNoteMood,
+  getNoteReactions,
+  REACTION_EMOJI_OPTIONS,
+  TEEN_PROGRESS_EVENT,
+  toggleNoteReaction,
+} from '../lib/teenProgress';
 import type { DevLogConfig, Note, SiteLanguage } from '../types/note';
 import { AdSenseSlot } from './AdSenseSlot';
 import { ArticleCommentsSection } from './ArticleCommentsSection';
@@ -74,6 +81,7 @@ export function NoteDetailView({
   onSelectTag,
 }: NoteDetailViewProps) {
   const [linkCopied, setLinkCopied] = useState(false);
+  const [reactionTick, setReactionTick] = useState(0);
   const [featuredImageSrc, setFeaturedImageSrc] = useState<string | null>(null);
   const [featuredAspectRatio, setFeaturedAspectRatio] = useState<number | null>(null);
   const [lightboxState, setLightboxState] = useState<{
@@ -87,6 +95,19 @@ export function NoteDetailView({
     typeof isDark === 'boolean'
       ? isDark
       : typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+
+  useEffect(() => {
+    const sync = () => setReactionTick((n) => n + 1);
+    window.addEventListener(TEEN_PROGRESS_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(TEEN_PROGRESS_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const noteMood = useMemo(() => getNoteMood(note), [note, reactionTick]);
+  const noteReactions = useMemo(() => getNoteReactions(note.slug), [note.slug, reactionTick]);
 
   const explicitCover = note.coverImage?.trim() || '';
   const isCardOgOnly = note.coverDisplayMode === 'card-og-only';
@@ -582,6 +603,7 @@ export function NoteDetailView({
                         setFeaturedAspectRatio(img.naturalWidth / img.naturalHeight);
                       }
                     }}
+                    onError={() => setFeaturedImageSrc(null)}
                     className={
                       isSquareOrPortrait
                         ? 'w-full h-auto rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm cursor-zoom-in'
@@ -602,6 +624,14 @@ export function NoteDetailView({
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[0.825rem] text-slate-500 dark:text-slate-400 mb-3 tabular-nums">
             <span>{note.author}</span>
+            {noteMood && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  {noteMood.emoji} {en ? noteMood.labelEn : noteMood.labelId}
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <time dateTime={note.updatedAt}>
               {en ? 'Updated' : 'Diperbarui'} {formatDateLong(note.updatedAt, config.site.language)}
@@ -625,9 +655,9 @@ export function NoteDetailView({
                     {note.lockedCount}{' '}
                     {en
                       ? note.lockedCount === 1
-                        ? 'encrypted block'
-                        : 'encrypted blocks'
-                      : 'blok terenkripsi'}
+                        ? 'secret section'
+                        : 'secret sections'
+                      : 'catatan rahasia'}
                   </span>
                 </span>
               </>
@@ -888,6 +918,53 @@ export function NoteDetailView({
       </article>
 
       <div ref={articleBottomRef} className="scroll-mt-24" aria-hidden="true" />
+
+      {/* Interactive Emoji Reactions */}
+      <section
+        aria-label={en ? 'Story reactions' : 'Reaksi pembaca'}
+        className="mt-8 mb-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div>
+          <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
+            {en ? 'How did this story feel?' : 'Bagaimana perasaanmu setelah membaca ini?'}
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {noteReactions.total > 0
+              ? en
+                ? `${noteReactions.total} reactions given`
+                : `${noteReactions.total} reaksi diberikan`
+              : en
+              ? 'Tap an emoji to react'
+              : 'Ketuk emoji untuk kasih reaksi'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {REACTION_EMOJI_OPTIONS.map((emoji) => {
+            const count = noteReactions.counts[emoji] || 0;
+            const reacted = noteReactions.userReacted.includes(emoji);
+            return (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => {
+                  toggleNoteReaction(note.slug, emoji);
+                  setReactionTick((n) => n + 1);
+                }}
+                aria-pressed={reacted}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border transition-colors min-h-[40px] tabular-nums ${
+                  reacted
+                    ? 'border-[var(--ml-accent)] bg-[var(--ml-accent-soft)] text-slate-900 dark:text-white font-semibold'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <span aria-hidden="true">{emoji}</span>
+                <span className="text-xs">{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       <ShareBar
         title={`${note.title} — ${config.site.title}`}

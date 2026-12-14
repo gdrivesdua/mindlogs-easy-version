@@ -74,6 +74,7 @@ import {
   THEME_PALETTES,
   applyPaletteToDocument,
   applyThemeBackgroundMode,
+  getEasyThemeName,
 } from '../lib/palettes';
 import {
   calculateReadingTime,
@@ -120,16 +121,29 @@ import type {
   VaultStats,
   VisibilityRuleMode,
 } from '../types/note';
+import {
+  evaluateProReadiness,
+  getTeenProgress,
+  setRequestedExperienceMode,
+  TEEN_PROGRESS_EVENT,
+  type ProReadinessEvaluation,
+  type TeenProgressState,
+} from '../lib/teenProgress';
 import { AdSenseComplianceTab } from './AdSenseComplianceTab';
 import { AdminFloatingMenu } from './AdminFloatingMenu';
 import { BannerRotatorCustomizer } from './BannerRotatorCustomizer';
 import { CommentsAdminTab } from './CommentsAdminTab';
 import { CustomSnippetsTab } from './CustomSnippetsTab';
+import { EasyArticleListView } from './EasyArticleListView';
+import { EasyPopularityStatsView } from './EasyPopularityStatsView';
+import { EasyProgressModal } from './EasyProgressModal';
+import { EasySettingsPanel } from './EasySettingsPanel';
 import { HeroCustomizer } from './HeroCustomizer';
 import type { LegalPageId } from './LegalPagesView';
 import { LogoCustomizer } from './LogoCustomizer';
-import { NoteEditor } from './NoteEditor';
+import { NoteEditor, type EditorPromptDraft } from './NoteEditor';
 import { NoteImportPanel } from './NoteImportPanel';
+import { ProGateModal } from './ProGateModal';
 import { PromptBuilderPanel, type Stage3PolishRequest } from './PromptBuilderPanel';
 
 export type AdminTab = 'notes' | 'editor' | 'stats' | 'comments' | 'settings';
@@ -154,6 +168,9 @@ interface AdminDashboardProps {
   onThemeModeChanged: (mode: ThemeBackgroundMode) => void;
   onOpenNotePublic: (slug: string) => void;
   onOpenLegalPage: (page: LegalPageId) => void;
+  proReadiness?: ProReadinessEvaluation;
+  proModeActive?: boolean;
+  onEasyFocusChange?: (active: boolean) => void;
 }
 type AdminNotesPerPageOption = 5 | 10 | 20 | 50 | 'all';
 
@@ -202,6 +219,9 @@ export function AdminDashboard({
   onThemeModeChanged,
   onOpenNotePublic,
   onOpenLegalPage,
+  proReadiness: propProReadiness,
+  proModeActive: propProModeActive,
+  onEasyFocusChange,
 }: AdminDashboardProps) {
   const [internalTab, setInternalTab] = useState<AdminTab>(
     polishRequest ? 'notes' : initialEditNote ? 'editor' : 'notes'
@@ -313,9 +333,6 @@ export function AdminDashboard({
     articleCount: number;
     nonce: number;
   } | null>(null);
-  const [activeNewbieSection, setActiveNewbieSection] = useState<
-    'colors' | 'identity' | 'logo' | 'hero' | 'topic-hubs' | 'security'
-  >('colors');
   const [settingsExperienceMode, setSettingsExperienceMode] = useState<'newbie' | 'advanced'>(() => {
     if (typeof window === 'undefined') return 'newbie';
     try {
@@ -326,6 +343,31 @@ export function AdminDashboard({
       return 'newbie';
     }
   });
+  const [teenProgress, setTeenProgress] = useState<TeenProgressState>(() => getTeenProgress());
+  const [proGateOpen, setProGateOpen] = useState(false);
+  const [easyProgressOpen, setEasyProgressOpen] = useState(false);
+  const [promptDraft, setPromptDraft] = useState<EditorPromptDraft | null>(null);
+  const [editorEasyModeSelected, setEditorEasyModeSelected] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const savedEditor = window.localStorage.getItem('devlog_editor_experience_mode');
+      if (savedEditor === 'advanced') return false;
+      if (savedEditor === 'newbie') return true;
+      return window.localStorage.getItem('devlog_settings_experience_mode') !== 'advanced';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const syncProgress = () => setTeenProgress(getTeenProgress());
+    window.addEventListener(TEEN_PROGRESS_EVENT, syncProgress);
+    window.addEventListener('storage', syncProgress);
+    return () => {
+      window.removeEventListener(TEEN_PROGRESS_EVENT, syncProgress);
+      window.removeEventListener('storage', syncProgress);
+    };
+  }, []);
   const [configSyncState, setConfigSyncState] = useState<
     'idle' | 'pending' | 'syncing' | 'synced' | 'local-only' | 'error'
   >('idle');
@@ -516,13 +558,37 @@ export function AdminDashboard({
     };
   }, []);
 
+  const fallbackProReadiness = useMemo(
+    () => evaluateProReadiness(notes, cfgDraft, teenProgress, session),
+    [notes, cfgDraft, teenProgress, session]
+  );
+  const proReadiness = propProReadiness ?? fallbackProReadiness;
+  const effectiveSettingsMode: 'newbie' | 'advanced' = proReadiness.proGateUnlocked
+    ? proReadiness.isDeveloperBypass && settingsExperienceMode !== 'newbie'
+      ? 'advanced'
+      : settingsExperienceMode
+    : 'newbie';
+  const effectiveProModeActive =
+    typeof propProModeActive === 'boolean'
+      ? propProModeActive
+      : proReadiness.proGateUnlocked && effectiveSettingsMode === 'advanced';
+  const isFullScreenFocusCanvas =
+    tab === 'editor' && (!effectiveProModeActive || editorEasyModeSelected);
+
+  useEffect(() => {
+    onEasyFocusChange?.(isFullScreenFocusCanvas);
+    return () => {
+      onEasyFocusChange?.(false);
+    };
+  }, [isFullScreenFocusCanvas, onEasyFocusChange]);
+
   const handleSetExperienceMode = (nextMode: 'newbie' | 'advanced') => {
-    setSettingsExperienceMode(nextMode);
-    try {
-      window.localStorage.setItem('devlog_settings_experience_mode', nextMode);
-    } catch {
-      // ignore
+    if (nextMode === 'advanced' && !proReadiness.proGateUnlocked) {
+      setProGateOpen(true);
+      return;
     }
+    const applied = setRequestedExperienceMode(nextMode, proReadiness.proGateUnlocked);
+    setSettingsExperienceMode(applied);
   };
 
   const handleChangeAdminNotesPerPage = (nextValue: string) => {
@@ -537,6 +603,10 @@ export function AdminDashboard({
   };
 
   const en = isEnglishLang(config.site.language);
+  const publishedStoriesCount = useMemo(
+    () => notes.filter((n) => n.status === 'published').length,
+    [notes]
+  );
 
   const parentMenuPalette = useMemo(
     () =>
@@ -931,7 +1001,7 @@ export function AdminDashboard({
   );
 
   useEffect(() => {
-    if (tab === 'stats') {
+    if (tab === 'stats' || tab === 'notes') {
       void loadStats(detailTimeRange);
     }
   }, [tab, detailTimeRange, loadStats]);
@@ -1448,7 +1518,7 @@ export function AdminDashboard({
     scheduleRemoteConfigSync(saved, true);
 
     setStatusMessage(
-      settingsExperienceMode === 'newbie'
+      effectiveSettingsMode === 'newbie'
         ? nextLang === 'en-US'
           ? 'Blog language changed to English.'
           : 'Bahasa blog diubah ke Bahasa Indonesia.'
@@ -1473,6 +1543,23 @@ export function AdminDashboard({
       },
       { immediateRemote: true }
     );
+
+    if (effectiveSettingsMode === 'newbie') {
+      const easyName = getEasyThemeName(paletteId, en);
+      const easyBg = resolvedBgMode === 'light'
+        ? en
+          ? 'Light'
+          : 'Terang'
+        : en
+        ? 'Dark'
+        : 'Gelap';
+      setStatusMessage(
+        en
+          ? `Theme "${easyName}" (${easyBg}) applied!`
+          : `Tema "${easyName}" (${easyBg}) langsung dipakai!`
+      );
+      return;
+    }
 
     const paletteDef = THEME_PALETTES.find((p) => p.id === paletteId);
     const paletteName = (en ? paletteDef?.nameEn : paletteDef?.name) ?? paletteId;
@@ -1674,8 +1761,8 @@ export function AdminDashboard({
         if (newAdminPass.trim().length < 12) {
           setErrorMessage(
             en
-              ? 'New Editor Room password must be at least 12 characters.'
-              : 'Password Editor Room baru minimal 12 karakter.'
+              ? 'New Writing Studio password must be at least 12 characters.'
+              : 'Kata sandi Ruang Tulis baru minimal 12 karakter.'
           );
           dashboardTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           return;
@@ -1757,7 +1844,7 @@ export function AdminDashboard({
       }
 
       setStatusMessage(
-        settingsExperienceMode === 'newbie'
+        effectiveSettingsMode === 'newbie'
           ? en
             ? 'Your blog settings have been saved!'
             : 'Pengaturan blog kamu berhasil disimpan di browser ini!'
@@ -2425,40 +2512,75 @@ export function AdminDashboard({
   };
 
   return (
-    <main ref={dashboardTopRef} className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 scroll-mt-20">
-      {/* Workspace Header */}
-      <div className="pb-6 mb-6 border-b border-slate-200 dark:border-slate-800">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Editor Room · {storage.getActiveBackendLabel()}
-          {session.githubUser ? ` · @${session.githubUser}` : ''}
-        </p>
-        <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white mt-0.5">
-          {en
-            ? `Editorial Workspace & Settings — ${config.site.title}`
-            : `Ruang Editorial & Pengaturan ${config.site.title}`}
-        </h1>
-      </div>
+    <main
+      ref={dashboardTopRef}
+      className={
+        isFullScreenFocusCanvas
+          ? 'w-full min-h-[100dvh] flex flex-col scroll-mt-0'
+          : 'max-w-7xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-10 scroll-mt-20'
+      }
+    >
+      {!isFullScreenFocusCanvas && (
+        <>
+          {/* Workspace Header */}
+          <div className="pb-6 mb-6 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                {effectiveProModeActive
+                  ? `Mode Pro · ${storage.getActiveBackendLabel()}${
+                      session.githubUser ? ` · @${session.githubUser}` : ''
+                    }`
+                  : en
+                  ? 'Mode Easy · Writing Studio'
+                  : 'Mode Easy · Ruang Tulis'}
+              </p>
+              <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white mt-0.5">
+                {effectiveProModeActive
+                  ? en
+                    ? `Editorial Workspace & Settings — ${config.site.title}`
+                    : `Ruang Editorial & Pengaturan ${config.site.title}`
+                  : en
+                  ? `Writing Studio — ${config.site.title}`
+                  : `Ruang Tulis & Cerita — ${config.site.title}`}
+              </h1>
+            </div>
 
-      {/* Parent Navigation Menus — Compact Responsive & Sticky Floating Auto-Hide */}
-      <AdminFloatingMenu
-        tab={tab}
-        onSelectTab={(nextTab) => {
-          if (nextTab === 'notes') {
-            setImportModalOpen(false);
-            setPromptBuilderOpen(false);
-          }
-          if (nextTab === 'editor' && tab !== 'editor') {
-            setEditingNote(null);
-          }
-          setTab(nextTab);
-        }}
-        notesCount={notes.length}
-        isEditingNote={tab === 'editor' && Boolean(editingNote)}
-        en={en}
-        paletteColors={parentMenuPalette}
-      />
+            {!effectiveProModeActive && (
+              <button
+                type="button"
+                onClick={() => setEasyProgressOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px] shrink-0 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5 ml-accent-text" />
+                <span>{en ? 'View progress' : 'Lihat progres'}</span>
+              </button>
+            )}
+          </div>
 
-      {cfgDraft.storageMode === 'd1' && workerAlertVisible && (
+          {/* Parent Navigation Menus — Compact Responsive & Sticky Floating Auto-Hide */}
+          <AdminFloatingMenu
+            tab={tab}
+            onSelectTab={(nextTab) => {
+              if (nextTab === 'notes') {
+                setImportModalOpen(false);
+                setPromptBuilderOpen(false);
+              }
+              if (nextTab === 'editor' && tab !== 'editor') {
+                setEditingNote(null);
+                setPromptDraft(null);
+              }
+              setTab(nextTab);
+            }}
+            notesCount={notes.length}
+            isEditingNote={tab === 'editor' && Boolean(editingNote)}
+            en={en}
+            paletteColors={parentMenuPalette}
+            proModeActive={effectiveProModeActive}
+          />
+        </>
+      )}
+
+      {!isFullScreenFocusCanvas && effectiveProModeActive && cfgDraft.storageMode === 'd1' && workerAlertVisible && (
         <div
           role="alert"
           aria-live="polite"
@@ -2686,13 +2808,13 @@ export function AdminDashboard({
         </div>
       )}
 
-      {statusMessage && (
+      {!isFullScreenFocusCanvas && statusMessage && (
         <div className="mb-6 px-4 py-3 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-xs font-medium text-emerald-800 dark:text-emerald-300">
           {statusMessage}
         </div>
       )}
 
-      {errorMessage && (
+      {!isFullScreenFocusCanvas && errorMessage && (
         <div
           role="alert"
           className="mb-6 px-4 py-3 rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/30 text-xs font-medium text-red-800 dark:text-red-300"
@@ -2701,8 +2823,31 @@ export function AdminDashboard({
         </div>
       )}
 
-      {/* TAB 1: NOTES TABLE OR INLINE IMPORTER */}
-      {tab === 'notes' && importModalOpen ? (
+      {/* TAB 1: NOTES TABLE, EASY STORY CARDS, OR INLINE IMPORTER */}
+      {tab === 'notes' && !effectiveProModeActive ? (
+        <EasyArticleListView
+          notes={notes}
+          progress={teenProgress}
+          en={en}
+          onWriteNewStory={() => {
+            setEditingNote(null);
+            setPromptDraft(null);
+            setTab('editor');
+          }}
+          onStartPromptDraft={(draft) => {
+            setEditingNote(null);
+            setPromptDraft(draft);
+            setTab('editor');
+          }}
+          onOpenStoryEditor={(targetNote) => {
+            setPromptDraft(null);
+            setEditingNote(targetNote);
+            setTab('editor');
+          }}
+          onOpenNotePublic={onOpenNotePublic}
+          onDeleteNote={handleDeleteNote}
+        />
+      ) : tab === 'notes' && effectiveProModeActive && importModalOpen ? (
         <NoteImportPanel
           onBack={() => setImportModalOpen(false)}
           existingNotes={notes}
@@ -2726,7 +2871,7 @@ export function AdminDashboard({
             setAdminNotesPage(1);
           }}
         />
-      ) : tab === 'notes' && promptBuilderOpen ? (
+      ) : tab === 'notes' && effectiveProModeActive && promptBuilderOpen ? (
         <PromptBuilderPanel
           onBack={() => {
             setCameFromEditorForPolish(false);
@@ -2768,34 +2913,39 @@ export function AdminDashboard({
                   type="button"
                   onClick={() => {
                     setEditingNote(null);
+                    setPromptDraft(null);
                     setTab('editor');
                   }}
                   className="px-4 py-2 text-xs font-semibold rounded-lg ml-cta-btn"
                 >
                   {en ? 'Create First Note' : 'Buat Catatan Pertama'}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImportModalOpen(false);
-                    setPromptBuilderOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{en ? 'AI Prompt Builder' : 'AI Prompt Builder'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPromptBuilderOpen(false);
-                    setImportModalOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>{en ? 'IMPORT' : 'IMPORT'}</span>
-                </button>
+                {effectiveProModeActive && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportModalOpen(false);
+                        setPromptBuilderOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>{en ? 'AI Prompt Builder' : 'AI Prompt Builder'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPromptBuilderOpen(false);
+                        setImportModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>IMPORT</span>
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           ) : (
@@ -2875,86 +3025,90 @@ export function AdminDashboard({
                         </button>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setImportModalOpen(false);
-                          setPromptBuilderOpen(false);
-                          setH1AuditPanelOpen((prev) => !prev);
-                        }}
-                        title={
-                          en
-                            ? 'Internal data check for duplicate H1 headings (#, ===, <h1>) in existing articles'
-                            : 'Internal data check untuk mendeteksi & memperbaiki H1 ganda (#, ===, <h1>) pada artikel terbit'
-                        }
-                        className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold tracking-wide rounded-lg border transition-colors min-h-[40px] ${
-                          h1AuditPanelOpen
-                            ? 'border-red-600 bg-red-600 hover:bg-red-700 text-white shadow-sm'
-                            : bodyH1Audit.totalAffectedCount > 0
-                            ? 'border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/60 text-red-900 dark:text-red-200 hover:bg-red-200/80 dark:hover:bg-red-900/70'
-                            : 'border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50'
-                        }`}
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                        <span>{en ? 'H1 Check' : 'Cek H1'}</span>
-                        {bodyH1Audit.totalAffectedCount > 0 ? (
-                          <span
-                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded tabular-nums ${
+                      {effectiveProModeActive && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setImportModalOpen(false);
+                              setPromptBuilderOpen(false);
+                              setH1AuditPanelOpen((prev) => !prev);
+                            }}
+                            title={
+                              en
+                                ? 'Internal data check for duplicate H1 headings (#, ===, <h1>) in existing articles'
+                                : 'Internal data check untuk mendeteksi & memperbaiki H1 ganda (#, ===, <h1>) pada artikel terbit'
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold tracking-wide rounded-lg border transition-colors min-h-[40px] ${
                               h1AuditPanelOpen
-                                ? 'bg-white/20 text-white'
-                                : 'bg-red-600 text-white'
+                                ? 'border-red-600 bg-red-600 hover:bg-red-700 text-white shadow-sm'
+                                : bodyH1Audit.totalAffectedCount > 0
+                                ? 'border-red-300 dark:border-red-700 bg-red-100 dark:bg-red-950/60 text-red-900 dark:text-red-200 hover:bg-red-200/80 dark:hover:bg-red-900/70'
+                                : 'border-red-200 dark:border-red-800/80 bg-red-50 dark:bg-red-950/35 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50'
                             }`}
                           >
-                            {bodyH1Audit.totalAffectedCount}
-                          </span>
-                        ) : (
-                          <span
-                            className={`px-1.5 py-0.5 text-[10px] font-bold rounded tabular-nums ${
-                              h1AuditPanelOpen
-                                ? 'bg-white/20 text-white'
-                                : 'bg-red-600/15 text-red-800 dark:bg-red-500/20 dark:text-red-200'
-                            }`}
+                            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                            <span>{en ? 'H1 Check' : 'Cek H1'}</span>
+                            {bodyH1Audit.totalAffectedCount > 0 ? (
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-bold rounded tabular-nums ${
+                                  h1AuditPanelOpen
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-red-600 text-white'
+                                }`}
+                              >
+                                {bodyH1Audit.totalAffectedCount}
+                              </span>
+                            ) : (
+                              <span
+                                className={`px-1.5 py-0.5 text-[10px] font-bold rounded tabular-nums ${
+                                  h1AuditPanelOpen
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-red-600/15 text-red-800 dark:bg-red-500/20 dark:text-red-200'
+                                }`}
+                              >
+                                OK
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setH1AuditPanelOpen(false);
+                              setImportModalOpen(false);
+                              setPromptBuilderOpen(true);
+                            }}
+                            title={
+                              en
+                                ? '2-Stage AI Prompt Builder for article titles & .md generation'
+                                : 'AI Prompt Builder 2 Tahap untuk proposal judul & generasi artikel .md'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold tracking-wide rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/55 transition-colors min-h-[40px]"
                           >
-                            OK
-                          </span>
-                        )}
-                      </button>
+                            <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                            <span>AI Prompt Builder</span>
+                          </button>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setH1AuditPanelOpen(false);
-                          setImportModalOpen(false);
-                          setPromptBuilderOpen(true);
-                        }}
-                        title={
-                          en
-                            ? '2-Stage AI Prompt Builder for article titles & .md generation'
-                            : 'AI Prompt Builder 2 Tahap untuk proposal judul & generasi artikel .md'
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold tracking-wide rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/55 transition-colors min-h-[40px]"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                        <span>AI Prompt Builder</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setH1AuditPanelOpen(false);
-                          setPromptBuilderOpen(false);
-                          setImportModalOpen(true);
-                        }}
-                        title={
-                          en
-                            ? 'Import 1 or 100+ articles (JSON / Markdown)'
-                            : 'Impor 1 hingga 100+ artikel sekaligus atau bertahap (JSON / Markdown)'
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold tracking-wide rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors min-h-[40px]"
-                      >
-                        <Upload className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
-                        <span>IMPORT</span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setH1AuditPanelOpen(false);
+                              setPromptBuilderOpen(false);
+                              setImportModalOpen(true);
+                            }}
+                            title={
+                              en
+                                ? 'Import 1 or 100+ articles (JSON / Markdown)'
+                                : 'Impor 1 hingga 100+ artikel sekaligus atau bertahap (JSON / Markdown)'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold tracking-wide rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors min-h-[40px]"
+                          >
+                            <Upload className="w-3.5 h-3.5 text-[var(--ml-accent-text)]" />
+                            <span>IMPORT</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -2981,7 +3135,7 @@ export function AdminDashboard({
                 </div>
 
                 {/* Compact Internal Data Check Notice Bar when duplicate H1s are detected */}
-                {bodyH1Audit.totalAffectedCount > 0 && !h1AuditPanelOpen && (
+                {effectiveProModeActive && bodyH1Audit.totalAffectedCount > 0 && !h1AuditPanelOpen && (
                   <div className="px-3 sm:px-4 py-3 border-b border-amber-200 dark:border-amber-800/80 bg-amber-50/90 dark:bg-amber-950/35 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                     <div className="flex items-start gap-2.5 min-w-0">
                       <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -3030,7 +3184,7 @@ export function AdminDashboard({
                 )}
 
                 {/* Inline Smartphone-Friendly H1 Internal Data Check Panel */}
-                {h1AuditPanelOpen && (
+                {effectiveProModeActive && h1AuditPanelOpen && (
                   <div className="p-3 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-900/80 space-y-4">
                     <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                       <div className="space-y-1">
@@ -3369,6 +3523,19 @@ export function AdminDashboard({
                               </span>
                               <button
                                 type="button"
+                                onClick={() => {
+                                  setPromptDraft(null);
+                                  setEditingNote(n);
+                                  setTab('editor');
+                                }}
+                                className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                title={en ? 'Edit note' : 'Edit catatan'}
+                                aria-label={en ? `Edit ${n.title}` : `Edit ${n.title}`}
+                              >
+                                <Edit3 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => handleDeleteNote(n)}
                                 className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
                                 title={en ? 'Delete note' : 'Hapus catatan'}
@@ -3476,7 +3643,7 @@ export function AdminDashboard({
       {/* TAB 2: EDITORIAL GUI */}
       {tab === 'editor' && (
         <NoteEditor
-          key={editingNote?.slug || editingNote?.id || 'new'}
+          key={editingNote?.slug || editingNote?.id || (promptDraft ? `prompt-${promptDraft.promptDate || 'draft'}` : 'new')}
           initialNote={editingNote}
           defaultAuthor={config.site.author}
           language={config.site.language}
@@ -3485,6 +3652,10 @@ export function AdminDashboard({
           isDark={isDark}
           storage={storage}
           existingTags={Array.from(new Set(notes.flatMap((n) => n.tags || [])))}
+          proModeActive={effectiveProModeActive}
+          initialPromptDraft={editingNote ? null : promptDraft}
+          onOpenProGate={() => setProGateOpen(true)}
+          onExperienceModeChange={(mode) => setEditorEasyModeSelected(mode === 'newbie')}
           onStateChange={onEditorStateChange}
           onRegisterSubmit={onRegisterSaveNote}
           onOpenStage3Polish={(draftInfo) => {
@@ -3512,6 +3683,7 @@ export function AdminDashboard({
               void storage.syncSeoFilesToGitHub(refreshedNotes).catch(() => {});
             }
             setEditingNote(null);
+            setPromptDraft(null);
             setStatusMessage(
               en ? `Note "${saved.title}" saved.` : `Catatan "${saved.title}" berhasil disimpan.`
             );
@@ -3519,13 +3691,32 @@ export function AdminDashboard({
           }}
           onCancel={() => {
             setEditingNote(null);
+            setPromptDraft(null);
             setTab('notes');
           }}
         />
       )}
 
-      {/* TAB 3: VIEWER & CRAWLER STATS */}
-      {tab === 'stats' && (() => {
+      {/* TAB 3: POPULARITY STATS (MODE EASY) OR VIEWER & CRAWLER STATS (MODE PRO) */}
+      {tab === 'stats' && !effectiveProModeActive && (
+        <EasyPopularityStatsView
+          notes={notes}
+          stats={stats}
+          loading={loadingStats}
+          proReadiness={proReadiness}
+          en={en}
+          onRefresh={() => void loadStats(detailTimeRange)}
+          onOpenNotePublic={onOpenNotePublic}
+          onOpenNewNote={() => {
+            setEditingNote(null);
+            setPromptDraft(null);
+            setTab('editor');
+          }}
+          onOpenProGate={() => setProGateOpen(true)}
+        />
+      )}
+
+      {tab === 'stats' && effectiveProModeActive && (() => {
         const periodDefinitions: Array<{
           key: StatsPeriodKey;
           label: string;
@@ -4593,61 +4784,74 @@ export function AdminDashboard({
       {/* TAB 4: SETTINGS, PALETTE PICKER & CONFIG EXPORT */}
       {tab === 'settings' && (
         <div className="space-y-6">
-          {/* Mode Pemula vs Advanced Mode Switcher */}
+          {/* Mode Easy vs Mode Pro Gated Switcher */}
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 ml-accent-text shrink-0" />
                 <h2 className="text-sm font-display font-bold text-slate-900 dark:text-white">
-                  {settingsExperienceMode === 'newbie'
+                  {effectiveSettingsMode === 'newbie'
                     ? en
-                      ? 'Beginner Mode (Simple Setup)'
-                      : 'Mode Pemula (Tampilan Simpel)'
+                      ? 'Simple Appearance'
+                      : 'Tampilan Sederhana'
                     : en
-                    ? 'Advanced Mode (Full Technical & AdSense Settings)'
-                    : 'Advanced Mode (Pengaturan Lengkap & AdSense)'}
+                    ? 'Mode Pro (Full Technical & Monetization Controls)'
+                    : 'Mode Pro (Pengaturan Lengkap & Monetisasi)'}
                 </h2>
               </div>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                {settingsExperienceMode === 'newbie'
+                {effectiveSettingsMode === 'newbie'
                   ? en
-                    ? 'Only shows easy essentials for your personal blog (theme colors, blog name, writer profile, and password). Technical & AdSense settings run automatically.'
-                    : 'Hanya menampilkan hal penting untuk blog pribadi (warna tema, nama blog, profil penulis, dan kata sandi). Pengaturan teknis & AdSense sudah diatur otomatis.'
+                    ? 'Pick your favorite colors, blog name, profile photo, and password easily.'
+                    : 'Pilih warna favoritmu, nama blog, foto profil, dan kata sandi dengan cepat.'
                   : en
-                  ? 'Displays all technical controls including storage backend, SEO metadata options, CSS logo variants, config.js export, and AdSense & Legal compliance.'
-                  : 'Menampilkan seluruh pengaturan teknis termasuk koneksi GitHub/Cloudflare, detail SEO, variasi gaya logo CSS, ekspor config.js, serta AdSense & Legal.'}
+                  ? 'Displays technical controls including storage backend, SEO metadata, config.js export, Custom Script, and AdSense.'
+                  : 'Menampilkan pengaturan teknis termasuk koneksi GitHub/Cloudflare, detail SEO, ekspor config.js, Custom Script, serta AdSense.'}
               </p>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-center">
+            {proReadiness.proGateUnlocked ? (
+              <div className="inline-flex items-center gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 self-start sm:self-center">
+                <button
+                  type="button"
+                  onClick={() => handleSetExperienceMode('newbie')}
+                  aria-pressed={effectiveSettingsMode === 'newbie'}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors duration-200 whitespace-nowrap ${
+                    effectiveSettingsMode === 'newbie'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Mode Easy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSetExperienceMode('advanced')}
+                  aria-pressed={effectiveSettingsMode === 'advanced'}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors duration-200 whitespace-nowrap ${
+                    effectiveSettingsMode === 'advanced'
+                      ? 'bg-slate-900 text-white dark:bg-blue-600 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  Mode Pro
+                </button>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={() => handleSetExperienceMode('newbie')}
-                aria-pressed={settingsExperienceMode === 'newbie'}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap ${
-                  settingsExperienceMode === 'newbie'
-                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-300 dark:ring-emerald-400/80'
-                    : 'bg-emerald-700/80 hover:bg-emerald-600 text-white/90 opacity-75 hover:opacity-100'
-                }`}
+                onClick={() => setProGateOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 shrink-0 self-start sm:self-center min-h-[40px] transition-colors duration-200"
               >
-                {en ? 'Beginner Mode' : 'Mode Pemula'}
+                <Lock className="w-3.5 h-3.5" />
+                <span>
+                  {en ? 'Mode Pro (still locked)' : 'Mode Pro (masih dikunci)'}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => handleSetExperienceMode('advanced')}
-                aria-pressed={settingsExperienceMode === 'advanced'}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap border ${
-                  settingsExperienceMode === 'advanced'
-                    ? 'bg-[#102a4c] hover:bg-[#153663] text-white shadow-sm ring-2 ring-blue-400/80 border-blue-400/40'
-                    : 'bg-[#102a4c]/80 hover:bg-[#102a4c] text-white/90 opacity-75 hover:opacity-100 border-[#1d4273]/60'
-                }`}
-              >
-                Advanced Mode
-              </button>
-            </div>
+            )}
           </div>
 
-          {configSyncState !== 'idle' && (
+          {configSyncState !== 'idle' && effectiveProModeActive && (
             <div
               role="status"
               aria-live="polite"
@@ -4683,527 +4887,24 @@ export function AdminDashboard({
             </div>
           )}
 
-          {settingsExperienceMode === 'newbie' ? (
-            <form onSubmit={handleSaveSettings} className="space-y-5">
-              {/* Navigasi Shortcut per Bagian (Tab Tunggal Mode Pemula) */}
-              {(() => {
-                const newbieTabs: Array<{
-                  id: 'colors' | 'identity' | 'logo' | 'hero' | 'topic-hubs' | 'security';
-                  label: string;
-                  icon: typeof Palette;
-                  activeClass: string;
-                  idleClass: string;
-                  iconClass: string;
-                }> = [
-                  {
-                    id: 'colors',
-                    label: en ? 'Colors & Mood' : 'Warna & Suasana',
-                    icon: Palette,
-                    activeClass:
-                      'border-rose-400 dark:border-rose-500 bg-rose-100/95 dark:bg-rose-950/75 text-rose-950 dark:text-rose-50 ring-2 ring-rose-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-rose-200/80 dark:border-rose-800/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-900/85 dark:text-rose-200/85 hover:bg-rose-100/70 dark:hover:bg-rose-900/45 font-medium',
-                    iconClass: 'text-rose-600 dark:text-rose-400',
-                  },
-                  {
-                    id: 'identity',
-                    label: en ? 'Identity & Profile' : 'Identitas & Profil Blog',
-                    icon: Sparkles,
-                    activeClass:
-                      'border-sky-400 dark:border-sky-500 bg-sky-100/95 dark:bg-sky-950/75 text-sky-950 dark:text-sky-50 ring-2 ring-sky-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-sky-200/80 dark:border-sky-800/60 bg-sky-50/70 dark:bg-sky-950/30 text-sky-900/85 dark:text-sky-200/85 hover:bg-sky-100/70 dark:hover:bg-sky-900/45 font-medium',
-                    iconClass: 'text-sky-600 dark:text-sky-400',
-                  },
-                  {
-                    id: 'logo',
-                    label: en ? 'Logo & Header Font' : 'Logo & Tipografi Header',
-                    icon: Type,
-                    activeClass:
-                      'border-violet-400 dark:border-violet-500 bg-violet-100/95 dark:bg-violet-950/75 text-violet-950 dark:text-violet-50 ring-2 ring-violet-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-violet-200/80 dark:border-violet-800/60 bg-violet-50/70 dark:bg-violet-950/30 text-violet-900/85 dark:text-violet-200/85 hover:bg-violet-100/70 dark:hover:bg-violet-900/45 font-medium',
-                    iconClass: 'text-violet-600 dark:text-violet-400',
-                  },
-                  {
-                    id: 'hero',
-                    label: en ? 'Hero & Preview' : 'Kalimat Hero & Pratinjau',
-                    icon: LayoutTemplate,
-                    activeClass:
-                      'border-amber-400 dark:border-amber-500 bg-amber-100/95 dark:bg-amber-950/75 text-amber-950 dark:text-amber-50 ring-2 ring-amber-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-amber-200/80 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900/85 dark:text-amber-200/85 hover:bg-amber-100/70 dark:hover:bg-amber-900/45 font-medium',
-                    iconClass: 'text-amber-600 dark:text-amber-400',
-                  },
-                  {
-                    id: 'topic-hubs',
-                    label: en ? 'Topic Hubs & Tag SEO' : 'Hub Topik & SEO Tag',
-                    icon: Hash,
-                    activeClass:
-                      'border-teal-400 dark:border-teal-500 bg-teal-100/95 dark:bg-teal-950/75 text-teal-950 dark:text-teal-50 ring-2 ring-teal-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-teal-200/80 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/30 text-teal-900/85 dark:text-teal-200/85 hover:bg-teal-100/70 dark:hover:bg-teal-900/45 font-medium',
-                    iconClass: 'text-teal-600 dark:text-teal-400',
-                  },
-                  {
-                    id: 'security',
-                    label: en ? 'Password & Save' : 'Kata Sandi & Simpan',
-                    icon: Lock,
-                    activeClass:
-                      'border-emerald-400 dark:border-emerald-500 bg-emerald-100/95 dark:bg-emerald-950/75 text-emerald-950 dark:text-emerald-50 ring-2 ring-emerald-400/40 shadow-sm font-bold',
-                    idleClass:
-                      'border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900/85 dark:text-emerald-200/85 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/45 font-medium',
-                    iconClass: 'text-emerald-600 dark:text-emerald-400',
-                  },
-                ];
-                const currentIdx = newbieTabs.findIndex((t) => t.id === activeNewbieSection);
-                const prevTab = currentIdx > 0 ? newbieTabs[currentIdx - 1] : null;
-                const nextTab =
-                  currentIdx >= 0 && currentIdx < newbieTabs.length - 1
-                    ? newbieTabs[currentIdx + 1]
-                    : null;
-
-                return (
-                  <>
-                    <nav
-                      aria-label={en ? 'Beginner configuration sections' : 'Navigasi bagian pengaturan'}
-                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/75 p-3 sm:p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        {newbieTabs.map((item) => {
-                          const Icon = item.icon;
-                          const isActive = activeNewbieSection === item.id;
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() => setActiveNewbieSection(item.id)}
-                              aria-pressed={isActive}
-                              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs rounded-lg border transition-all whitespace-nowrap ${
-                                isActive ? item.activeClass : item.idleClass
-                              }`}
-                            >
-                              <Icon className={`w-3.5 h-3.5 shrink-0 ${item.iconClass}`} />
-                              <span>{item.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </nav>
-
-                    {/* BAGIAN 1: WARNA & SUASANA — Rose Surface */}
-                    {activeNewbieSection === 'colors' && (
-                      <section className="rounded-xl border border-rose-200/90 dark:border-rose-800/60 bg-rose-50/80 dark:bg-rose-950/25 p-5 sm:p-6 space-y-5">
-                        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-rose-200/70 dark:border-rose-800/40">
-                          <div className="flex items-center gap-2">
-                            <Palette className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
-                            <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                              {en ? '1. Choose Colors' : '1. Pilih Warna'}
-                            </h3>
-                          </div>
-
-                          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white/90 dark:bg-slate-900 border border-rose-200 dark:border-rose-800/60 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleSelectPalette(cfgDraft.site.palette, 'light')}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                                !isDark
-                                  ? 'bg-slate-900 text-white shadow-sm'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                            >
-                              <Sun className="w-3.5 h-3.5" />
-                              <span>{en ? 'Light Mode' : 'Latar Terang'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSelectPalette(cfgDraft.site.palette, 'dark')}
-                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                                isDark
-                                  ? 'bg-slate-900 text-white shadow-sm'
-                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                              }`}
-                            >
-                              <Moon className="w-3.5 h-3.5" />
-                              <span>{en ? 'Dark Mode' : 'Latar Gelap'}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2.5">
-                          {THEME_PALETTES.map((palette) => {
-                            const isSelected = cfgDraft.site.palette === palette.id;
-                            return (
-                              <button
-                                key={palette.id}
-                                type="button"
-                                onClick={() => handleSelectPalette(palette.id)}
-                                aria-label={en ? palette.nameEn : palette.name}
-                                title={en ? palette.nameEn : palette.name}
-                                aria-pressed={isSelected}
-                                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full border transition-all ${
-                                  isSelected
-                                    ? 'ml-accent-border ring-2 ring-[var(--ml-accent)] bg-white dark:bg-slate-900 shadow-sm'
-                                    : 'border-rose-200/80 dark:border-slate-700 bg-white/85 dark:bg-slate-900/75 hover:border-rose-300 dark:hover:border-slate-600'
-                                }`}
-                              >
-                                <span className="inline-flex items-center gap-1.5">
-                                  {palette.colors.map((hex, idx) => (
-                                    <span
-                                      key={`${palette.id}-${hex}-${idx}`}
-                                      className="w-5 h-5 rounded-full border border-slate-300/80 dark:border-slate-600/80 shrink-0"
-                                      style={{ backgroundColor: hex }}
-                                    />
-                                  ))}
-                                </span>
-                                {isSelected && (
-                                  <span className="ml-1 inline-flex items-center justify-center w-5 h-5 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-900 shrink-0">
-                                    <Check className="w-3 h-3" strokeWidth={3} />
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
-
-                    {/* KOTAK A: NAMA BLOG, BAHASA & PROFILMU — Sky Surface */}
-                    {activeNewbieSection === 'identity' && (
-                      <section className="rounded-xl border border-sky-200/90 dark:border-sky-800/60 bg-sky-50/80 dark:bg-sky-950/25 p-5 sm:p-6 space-y-5">
-                        <div className="pb-4 border-b border-sky-200/70 dark:border-sky-800/40">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Sparkles className="w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0" />
-                            <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                              {en ? '2. Blog Name, Language & Profile' : '2. Nama Blog, Bahasa & Profilmu'}
-                            </h3>
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-400">
-                            {en
-                              ? 'Customize what visitors see at the top and bottom of your personal blog.'
-                              : 'Isi nama blog dan profil penulis. Pengaturan halaman dan SEO sudah bekerja otomatis di belakang layar.'}
-                          </p>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
-                            {en ? 'Blog Language' : 'Bahasa Menu Blog'}
-                          </span>
-                          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-white/90 dark:bg-slate-900 border border-sky-200/80 dark:border-slate-700">
-                            <button
-                              type="button"
-                              onClick={() => handleChangeLanguage('id-ID')}
-                              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                                cfgDraft.site.language !== 'en-US'
-                                  ? 'bg-slate-900 text-white dark:bg-blue-600'
-                                  : 'text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              {en ? 'Indonesian' : 'Bahasa Indonesia'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleChangeLanguage('en-US')}
-                              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                                cfgDraft.site.language === 'en-US'
-                                  ? 'bg-slate-900 text-white dark:bg-blue-600'
-                                  : 'text-slate-600 dark:text-slate-300'
-                              }`}
-                            >
-                              English
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
-                            <label htmlFor="newbie-logo-text" className="block text-xs font-semibold mb-1">
-                              {en ? 'Blog Name (Top Menu Logo)' : 'Nama Blog (Logo di Menu Atas)'}
-                            </label>
-                            <input
-                              id="newbie-logo-text"
-                              type="text"
-                              value={cfgDraft.site.logoText}
-                              onChange={(e) =>
-                                handleLiveSiteAppearance({
-                                  logoText: e.target.value,
-                                  title: e.target.value.trim() || 'Mind Log',
-                                })
-                              }
-                              placeholder={en ? 'My Personal Blog' : 'Misal: Catatan Nadya'}
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-
-                          <div>
-                            <label htmlFor="newbie-hero-title" className="block text-xs font-semibold mb-1">
-                              {en ? 'Welcome Headline (Frontpage)' : 'Judul Besar di Halaman Depan'}
-                            </label>
-                            <input
-                              id="newbie-hero-title"
-                              type="text"
-                              value={cfgDraft.site.heroTitle}
-                              onChange={(e) => handleLiveSiteAppearance({ heroTitle: e.target.value })}
-                              placeholder={en ? 'Stories, Notes & Daily Thoughts' : 'Misal: Cerita, Catatan & Hobi'}
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-
-                          <div className="md:col-span-2">
-                            <label htmlFor="newbie-desc" className="block text-xs font-semibold mb-1">
-                              {en ? 'Short Bio / About Your Blog' : 'Tentang Singkat Blog'}
-                            </label>
-                            <input
-                              id="newbie-desc"
-                              type="text"
-                              value={cfgDraft.site.description}
-                              onChange={(e) => handleLiveSiteAppearance({ description: e.target.value })}
-                              placeholder={
-                                en
-                                  ? 'A quiet space for my writing, hobbies, and study notes.'
-                                  : 'Misal: Ruang menulis cerita harian, hobi, dan catatan belajar.'
-                              }
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-
-                          <div>
-                            <label htmlFor="newbie-author" className="block text-xs font-semibold mb-1">
-                              {en ? 'Your Writer Name' : 'Nama Penulis'}
-                            </label>
-                            <input
-                              id="newbie-author"
-                              type="text"
-                              value={cfgDraft.site.author}
-                              onChange={(e) => handleLiveSiteAppearance({ author: e.target.value })}
-                              placeholder={en ? 'Your name' : 'Namamu'}
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-
-                          <div>
-                            <label htmlFor="newbie-footer" className="block text-xs font-semibold mb-1">
-                              {en ? 'Footer Name (Bottom of Page)' : 'Nama di Bagian Bawah Halaman (Footer)'}
-                            </label>
-                            <input
-                              id="newbie-footer"
-                              type="text"
-                              value={cfgDraft.site.footerCopyright}
-                              onChange={(e) =>
-                                handleLiveSiteAppearance({ footerCopyright: e.target.value })
-                              }
-                              placeholder={en ? 'My Personal Blog' : 'Misal: Blog Nadya'}
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-                        </div>
-                      </section>
-                    )}
-
-                    {/* KOTAK B: GAYA LOGO HEADER, TIPOGRAFI FONT & LAYOUT SLOGAN — Violet Surface */}
-                    {activeNewbieSection === 'logo' && (
-                      <section className="rounded-xl border border-violet-200/90 dark:border-violet-800/60 bg-violet-50/80 dark:bg-violet-950/25 p-5 sm:p-6">
-                        <LogoCustomizer
-                          site={cfgDraft.site}
-                          isDark={isDark}
-                          compact
-                          standalone
-                          onUpdateLogo={(patch, immediateRemote) =>
-                            handleLiveSiteAppearance(patch, { immediateRemote })
-                          }
-                        />
-                      </section>
-                    )}
-
-                    {/* KOTAK C: GAYA KALIMAT HERO UTAMA & PRATINJAU LANGSUNG — Amber Surface */}
-                    {activeNewbieSection === 'hero' && (
-                      <section className="rounded-xl border border-amber-200/90 dark:border-amber-800/60 bg-amber-50/85 dark:bg-amber-950/25 p-5 sm:p-6 space-y-5">
-                        <HeroCustomizer
-                          site={cfgDraft.site}
-                          backendLabel={storage.getActiveBackendLabel()}
-                          isDark={isDark}
-                          storage={storage}
-                          compact
-                          standalone
-                          onUpdateHero={(patch, immediateRemote) =>
-                            handleLiveSiteAppearance(patch, { immediateRemote })
-                          }
-                        />
-
-                        <div className="rounded-xl border border-emerald-200/90 dark:border-emerald-800/60 bg-white/85 dark:bg-slate-900/75 p-4 space-y-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Share2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                              <div>
-                                <h4 className="text-xs font-display font-bold text-slate-900 dark:text-white">
-                                  {en
-                                    ? 'Frontpage 1080×1080 Social Cover & WhatsApp Preview'
-                                    : 'Cover Frontpage 1080×1080 & Hook WhatsApp Otomatis'}
-                                </h4>
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  {en
-                                    ? 'Auto-updated & replaces older frontpage covers whenever Hero theme or articles change.'
-                                    : 'Otomatis diperbarui & menghapus cover lama tiap kali tema Hero atau daftar artikel berubah.'}
-                                </p>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              disabled={refreshingFrontpageCover}
-                              onClick={() => void syncFrontpageNow(notes, true)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50"
-                            >
-                              <RefreshCw
-                                className={`w-3.5 h-3.5 ${refreshingFrontpageCover ? 'animate-spin' : ''}`}
-                              />
-                              <span>
-                                {refreshingFrontpageCover
-                                  ? en
-                                    ? 'Updating 1080×1080...'
-                                    : 'Membuat 1080×1080...'
-                                  : en
-                                  ? 'Regenerate Cover'
-                                  : 'Buat Ulang Cover'}
-                              </span>
-                            </button>
-                          </div>
-
-                          <div className="flex flex-col sm:flex-row gap-3.5 items-start">
-                            {frontpageOgPreviewUrl ? (
-                              <img
-                                src={frontpageOgPreviewUrl}
-                                alt={frontpageSocialPreview.ogTitle}
-                                className="w-24 h-24 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                              />
-                            ) : (
-                              <div className="w-24 h-24 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-[10px] text-slate-500 text-center px-2 shrink-0">
-                                1080×1080
-                              </div>
-                            )}
-                            <div className="min-w-0 flex-1 space-y-1.5 text-xs">
-                              <p className="font-semibold text-slate-900 dark:text-slate-100 line-clamp-1">
-                                {cfgDraft.site.frontpageOgTitle || frontpageSocialPreview.ogTitle}
-                              </p>
-                              <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
-                                {cfgDraft.site.frontpageSeoDescription ||
-                                  frontpageSocialPreview.metaDescription}
-                              </p>
-                              <p className="text-[11px] italic text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1.5 rounded-md border border-emerald-200/70 dark:border-emerald-800/50">
-                                “{cfgDraft.site.frontpageSocialHook ||
-                                  frontpageSocialPreview.socialHook}”
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-                      </section>
-                    )}
-
-                    {/* BAGIAN: HUB TOPIK & SEO TAG */}
-                    {activeNewbieSection === 'topic-hubs' && renderTopicHubSection()}
-
-                    {/* BAGIAN 5: KATA SANDI & SIMPAN — Emerald Surface */}
-                    {activeNewbieSection === 'security' && (
-                      <section className="rounded-xl border border-emerald-200/90 dark:border-emerald-800/60 bg-emerald-50/80 dark:bg-emerald-950/25 p-5 sm:p-6 space-y-4">
-                        <div className="pb-3 border-b border-emerald-200/70 dark:border-emerald-800/40">
-                          <div className="flex items-center gap-2 mb-1">
-                            <Lock className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                              {en ? '5. Password & Save Changes' : '5. Kata Sandi & Simpan'}
-                            </h3>
-                          </div>
-                          <p className="text-xs text-slate-600 dark:text-slate-400">
-                            {en
-                              ? 'Leave the password blank if you do not want to change your login password.'
-                              : 'Biarkan kotak kata sandi kosong jika tidak ingin mengganti kata sandi masuk.'}
-                          </p>
-                        </div>
-
-                        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                          <div className="flex-1 max-w-md">
-                            <label htmlFor="newbie-pass" className="block text-xs font-semibold mb-1">
-                              {en
-                                ? 'New Login Password (Optional, min. 8 characters)'
-                                : 'Ganti Kata Sandi Masuk (Opsional, minimal 8 karakter)'}
-                            </label>
-                            <input
-                              id="newbie-pass"
-                              type="password"
-                              value={newAdminPass}
-                              onChange={(e) => setNewAdminPass(e.target.value)}
-                              placeholder={
-                                en
-                                  ? 'Leave empty to keep current password...'
-                                  : 'Kosongkan jika tidak ingin mengganti...'
-                              }
-                              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                            />
-                          </div>
-
-                          <button
-                            type="submit"
-                            className="px-5 py-2.5 text-sm font-semibold rounded-lg ml-cta-btn transition-opacity min-h-[44px] shrink-0"
-                          >
-                            {en ? 'Save Blog Settings' : 'Simpan Pengaturan Blog'}
-                          </button>
-                        </div>
-                      </section>
-                    )}
-
-                    {/* Navigasi Antar Bagian + Tombol Simpan Cepat */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                      <div className="flex items-center gap-2">
-                        {prevTab && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveNewbieSection(prevTab.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" />
-                            <span>{prevTab.label}</span>
-                          </button>
-                        )}
-                        {nextTab && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveNewbieSection(nextTab.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <span>{nextTab.label}</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-
-                      {activeNewbieSection !== 'security' && (
-                        <button
-                          type="submit"
-                          className="px-4 py-2 text-xs font-semibold rounded-lg ml-cta-btn transition-opacity min-h-[38px]"
-                        >
-                          {en ? 'Save Blog Settings' : 'Simpan Pengaturan Blog'}
-                        </button>
-                      )}
-                    </div>
-                  </>
-                );
-              })()}
-
-              {/* Ajakan Halus ke Advanced Mode di Bawah */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 px-5 py-4 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  {en
-                    ? 'Already familiar with technical options like GitHub, Cloudflare Worker, AdSense & Legal, or config.js export?'
-                    : 'Sudah paham dan ingin mengatur koneksi GitHub, Cloudflare, AdSense & Legal, atau salin config.js?'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => handleSetExperienceMode('advanced')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>{en ? 'Switch to Advanced Mode' : 'Buka Advanced Mode'}</span>
-                </button>
-              </div>
-            </form>
+          {effectiveSettingsMode === 'newbie' ? (
+            <EasySettingsPanel
+              cfgDraft={cfgDraft}
+              isDark={isDark}
+              en={en}
+              teenProgress={teenProgress}
+              proGateUnlocked={proReadiness.proGateUnlocked}
+              newAdminPass={newAdminPass}
+              onChangeNewAdminPass={setNewAdminPass}
+              savingConfig={savingConfig}
+              configJustSaved={configJustSaved}
+              autoFaviconPreview={autoFaviconPreview}
+              onSelectPalette={handleSelectPalette}
+              onLiveSiteAppearance={handleLiveSiteAppearance}
+              onChangeLanguage={handleChangeLanguage}
+              onSubmitSettings={handleSaveSettings}
+              onStatusMessage={setStatusMessage}
+            />
           ) : (
             (() => {
               const currentAdvIdx = advancedShortcuts.findIndex(
@@ -7208,6 +6909,30 @@ export function AdminDashboard({
           )}
         </div>
       )}
+
+      <EasyProgressModal
+        open={!effectiveProModeActive && easyProgressOpen}
+        onClose={() => setEasyProgressOpen(false)}
+        notes={notes}
+        publishedCount={publishedStoriesCount}
+        humanViews={stats?.humanViews ?? 0}
+        progress={teenProgress}
+        proReadiness={proReadiness}
+        en={en}
+        onOpenStats={() => setTab('stats')}
+        onOpenComments={() => setTab('comments')}
+        onOpenSettings={() => setTab('settings')}
+        onOpenProGate={() => setProGateOpen(true)}
+      />
+
+      <ProGateModal
+        isOpen={proGateOpen}
+        onClose={() => setProGateOpen(false)}
+        proReadiness={proReadiness}
+        proModeActive={effectiveProModeActive}
+        en={en}
+        onModeChanged={(mode) => setSettingsExperienceMode(mode)}
+      />
     </main>
   );
 }

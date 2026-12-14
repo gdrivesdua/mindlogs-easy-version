@@ -311,6 +311,222 @@
   --ml-logo-accent-2: #38bdf8;
 }
 
+/* --- 5 Tema Utama Mode Easy (Ceria, Pop, Mint, Peach, Lavender) --- */
+:root[data-palette="ceria"] {
+  --ml-canvas: #ffffff;
+  --ml-surface: #ffffff;
+  --ml-accent: #0284c7;
+  --ml-accent-hover: #0369a1;
+  --ml-accent-soft: rgba(56, 189, 248, 0.14);
+  --ml-accent-text: #0369a1;
+  --ml-cta-bg: #0369a1;
+  --ml-cta-hover: #0284c7;
+  --ml-inv-bg: #082f49;
+  --ml-inv-border: rgba(125, 211, 252, 0.28);
+  --ml-inv-text: #f0f9ff;
+  --ml-inv-muted: #bae6fd;
+  --ml-inv-hover: rgba(56, 189, 248, 0.14);
+  --ml-inv-accent: #facc15;
+  --ml-inv-active-bg: rgba(56, 189, 248, 0.24);
+  --ml-inv-cta-bg: #0284c7;
+  --ml-inv-cta-hover: #0ea5e9;
+  --ml-logo-accent-1: #0ea5e9;
+  --ml-logo-accent-2: #eab308;
+}
+.dark[data-palette="ceria"] {
+  --ml-canvas: #07131e;
+  --ml-surface: #0d1f2e;
+  --ml-accent: #38bdf8;
+  --ml-accent-hover: #7dd3fc;
+  --ml-accent-soft: rgba(56, 189, 248, 0.18);
+  --ml-accent-text: #7dd3fc;
+  --ml-cta-bg: #0284c7;
+  --ml-cta-hover: #0ea5e9;
+  --ml-inv-bg: #ffffff;
+  --ml-inv-border: rgba(3, 105, 161, 0.18);
+  --ml-inv-text: #0c4a6e;
+  --ml-inv-muted: #475569;
+  --ml-inv-hover: rgba(2, 132, 199, 0.08);
+  --ml-inv-accent: #0369a1;
+  --ml-inv-active-bg: rgba(2, 132, 199, 0.12);
+  --ml-inv-cta-bg: #0369a1;
+  --ml-inv-cta-hover: #0284c7;
+  --ml-logo-accent-1: #38bdf8;
+  --ml-logo-accent-2: #facc15;
+}
+
+:root[data-palette="pop"] {
+  --ml-canvas: #ffffff;
+  --ml-surface: #ffffff;
+  --ml-accent: #e11d48;
+  --ml-accent-hover: #be123c;
+  --ml-accent-soft: rgba(251, 113, 133, 0.13);
+  --ml-accent-text: #be123c;
+  --ml-cta-bg: #be123c;
+  --ml-cta-hover: #e11d48;
+  --ml-inv-bg: #2a0a1d;
+  --ml-inv-border: rgba(251, 113, 133, 0.28);
+  --ml-inv-text: #fff1f2;
+  --ml-inv-muted: #fecdd3;
+  --ml-inv-hover: rgba(244, 63, 94, 0.16);
+  --ml-inv-accent: #d8b4fe;
+  --ml-inv-active-bg: rgba(244, 63, 94, 0.24);
+  --ml-inv-cta-bg: #e11d48;
+  --ml-inv-cta-hover: #f43f5e;
+  --ml-logo-accent-1: #f43f5e;
+  --ml-logo-accent-2: #a855f7;
+}
+.dark[data-palette="pop"] {
+  --ml-canvas: #140912;
+  --ml-surface: #210f1d;
+  --ml-accent: #fb7185;
+  --ml-accent-hover: #fda4af;
+  --ml-accent-soft: rgba(251, 113, 133, 0.18);
+  --ml-accent-text: #fda4af;
+  --ml-cta-bg: #e11d48;
+  --ml-cta-hover: #f43f5e;
+  --ml-inv-bg: #ffffff;
+  --ml-inv-border: rgba(190, 18, 60, 0.18);
+  --ml-inv-text: #881337;
+  --ml-inv-muted: #475569;
+  --ml-inv-hover: rgba(225, 29, 72, 0.08);
+  --ml-inv-accent: #be123c;
+  --ml-inv-active-bg: rgba(225, 29, 72, 0.12);
+  --ml-inv-cta-bg: #be123c;
+  --ml-inv-cta-hover: #e11d48;
+  --ml-logo-accent-1: #fb7185;
+  --ml-logo-accent-2: #c084fc;
+}
+
+:root[data-palette="mint"] {
+  --ml-canvas: #ffffff;
+  --ml-surface: #ffffff;
+  --ml-accent: #059669;
+  --ml-accent-hover: #047857;
+  --ml-accent-soft: rgba(16, 185, 129, 0.12);
+  --ml-accent-text: #047857;
+  --ml-cta-bg: #047857;
+  --ml-cta-hover: #059669;
+  --ml-inv-bg: #07261f;
+  --ml-inv-border: rgba(94, 234, 212, 0.26);
+  --ml-inv-text: #ecfdf5;
+  --ml-inv-muted: #a7f3d0;
+  --ml-inv-hover: rgba(16, 185, 129, 0.14);
+  --ml-inv-accent: #5eead4;
+  --ml-inv-active-bg: rgba(16, 185, 129, 0.24);
+  --ml-inv-cta-bg: #059669;
+  --ml-inv-cta-hover: #10b981;
+  --ml-logo-accent-1: #10b981;
+  --ml-logo-accent-2: #0d9488;
+}
+.dark[data-palette="mint"] {
+  --ml-canvas: #061310;
+  --ml-surface: #0c201b;
+  --ml-accent: #34d399;
+  --ml-accent-hover: #6ee7b7;
+  --ml-accent-soft: rgba(52, 211, 153, 0.18);
+  --ml-accent-text: #6ee7b7;
+  --ml-cta-bg: #059669;
+  --ml-cta-hover: #10b981;
+  --ml-inv-bg: #ffffff;
+  --ml-inv-border: rgba(4, 120, 87, 0.18);
+  --ml-inv-text: #064e3b;
+  --ml-inv-muted: #475569;
+  --ml-inv-hover: rgba(5, 150, 105, 0.08);
+  --ml-inv-accent: #047857;
+  --ml-inv-active-bg: rgba(5, 150, 105, 0.12);
+  --ml-inv-cta-bg: #047857;
+  --ml-inv-cta-hover: #059669;
+  --ml-logo-accent-1: #34d399;
+  --ml-logo-accent-2: #5eead4;
+}
+
+:root[data-palette="peach"] {
+  --ml-canvas: #ffffff;
+  --ml-surface: #ffffff;
+  --ml-accent: #ea580c;
+  --ml-accent-hover: #c2410c;
+  --ml-accent-soft: rgba(251, 146, 60, 0.13);
+  --ml-accent-text: #c2410c;
+  --ml-cta-bg: #c2410c;
+  --ml-cta-hover: #ea580c;
+  --ml-inv-bg: #2a1409;
+  --ml-inv-border: rgba(253, 186, 116, 0.28);
+  --ml-inv-text: #fff7ed;
+  --ml-inv-muted: #fed7aa;
+  --ml-inv-hover: rgba(249, 115, 22, 0.15);
+  --ml-inv-accent: #fde68a;
+  --ml-inv-active-bg: rgba(249, 115, 22, 0.24);
+  --ml-inv-cta-bg: #ea580c;
+  --ml-inv-cta-hover: #f97316;
+  --ml-logo-accent-1: #f97316;
+  --ml-logo-accent-2: #f59e0b;
+}
+.dark[data-palette="peach"] {
+  --ml-canvas: #160d07;
+  --ml-surface: #24160d;
+  --ml-accent: #fb923c;
+  --ml-accent-hover: #fdba74;
+  --ml-accent-soft: rgba(251, 146, 60, 0.18);
+  --ml-accent-text: #fdba74;
+  --ml-cta-bg: #ea580c;
+  --ml-cta-hover: #f97316;
+  --ml-inv-bg: #ffffff;
+  --ml-inv-border: rgba(194, 65, 12, 0.18);
+  --ml-inv-text: #7c2d12;
+  --ml-inv-muted: #57534e;
+  --ml-inv-hover: rgba(234, 88, 12, 0.08);
+  --ml-inv-accent: #c2410c;
+  --ml-inv-active-bg: rgba(234, 88, 12, 0.12);
+  --ml-inv-cta-bg: #c2410c;
+  --ml-inv-cta-hover: #ea580c;
+  --ml-logo-accent-1: #fb923c;
+  --ml-logo-accent-2: #fde68a;
+}
+
+:root[data-palette="lavender"] {
+  --ml-canvas: #ffffff;
+  --ml-surface: #ffffff;
+  --ml-accent: #9333ea;
+  --ml-accent-hover: #7e22ce;
+  --ml-accent-soft: rgba(168, 85, 247, 0.12);
+  --ml-accent-text: #7e22ce;
+  --ml-cta-bg: #7e22ce;
+  --ml-cta-hover: #9333ea;
+  --ml-inv-bg: #1e1033;
+  --ml-inv-border: rgba(216, 180, 254, 0.28);
+  --ml-inv-text: #faf5ff;
+  --ml-inv-muted: #e9d5ff;
+  --ml-inv-hover: rgba(168, 85, 247, 0.15);
+  --ml-inv-accent: #f472b6;
+  --ml-inv-active-bg: rgba(168, 85, 247, 0.24);
+  --ml-inv-cta-bg: #9333ea;
+  --ml-inv-cta-hover: #a855f7;
+  --ml-logo-accent-1: #9333ea;
+  --ml-logo-accent-2: #ec4899;
+}
+.dark[data-palette="lavender"] {
+  --ml-canvas: #100a19;
+  --ml-surface: #1b1229;
+  --ml-accent: #c084fc;
+  --ml-accent-hover: #d8b4fe;
+  --ml-accent-soft: rgba(192, 132, 252, 0.18);
+  --ml-accent-text: #d8b4fe;
+  --ml-cta-bg: #9333ea;
+  --ml-cta-hover: #a855f7;
+  --ml-inv-bg: #ffffff;
+  --ml-inv-border: rgba(126, 34, 206, 0.18);
+  --ml-inv-text: #581c87;
+  --ml-inv-muted: #475569;
+  --ml-inv-hover: rgba(147, 51, 234, 0.08);
+  --ml-inv-accent: #7e22ce;
+  --ml-inv-active-bg: rgba(147, 51, 234, 0.12);
+  --ml-inv-cta-bg: #7e22ce;
+  --ml-inv-cta-hover: #9333ea;
+  --ml-logo-accent-1: #c084fc;
+  --ml-logo-accent-2: #f472b6;
+}
+
 /* --- Koleksi Sampul Album Iron Maiden --- */
 :root[data-palette="somewhere-in-time"] {
   --ml-canvas: #ffffff;
@@ -1157,12 +1373,18 @@
   max-width: 190px;
 }
 
-/* Keep inline slogan layouts tidy on narrow mobile screens */
+/* Keep inline slogan layouts tidy on narrow mobile screens (navbar only; preview box keeps it visible) */
 @media (max-width: 639px) {
-  .ml-logo[data-slogan-layout="inline-divider"] .ml-logo-slogan-wrap,
-  .ml-logo[data-slogan-layout="inline-slash"] .ml-logo-slogan-wrap,
-  .ml-logo[data-slogan-layout="accent-tag-inline"] .ml-logo-slogan-wrap {
+  .ml-logo:not([data-preview="true"])[data-slogan-layout="inline-divider"] .ml-logo-slogan-wrap,
+  .ml-logo:not([data-preview="true"])[data-slogan-layout="inline-slash"] .ml-logo-slogan-wrap,
+  .ml-logo:not([data-preview="true"])[data-slogan-layout="accent-tag-inline"] .ml-logo-slogan-wrap {
     display: none;
+  }
+  .ml-logo[data-preview="true"][data-slogan-layout="inline-divider"],
+  .ml-logo[data-preview="true"][data-slogan-layout="inline-slash"],
+  .ml-logo[data-preview="true"][data-slogan-layout="accent-tag-inline"] {
+    flex-wrap: wrap;
+    row-gap: 0.35rem;
   }
 }
 .ml-logo[data-compact="true"][data-slogan-layout="inline-divider"] .ml-logo-slogan-wrap,

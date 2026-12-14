@@ -10,6 +10,7 @@ interface AdminFloatingMenuProps {
   isEditingNote: boolean;
   en: boolean;
   paletteColors: ParentMenuPaletteSet;
+  proModeActive?: boolean;
 }
 
 export function AdminFloatingMenu({
@@ -19,6 +20,7 @@ export function AdminFloatingMenu({
   isEditingNote,
   en,
   paletteColors,
+  proModeActive = false,
 }: AdminFloatingMenuProps) {
   const anchorRef = useRef<HTMLDivElement | null>(null);
   const inlineNavRef = useRef<HTMLElement | null>(null);
@@ -73,8 +75,15 @@ export function AdminFloatingMenu({
     return () => window.removeEventListener('resize', updateMetrics);
   }, [tab, notesCount]);
 
-  // Scroll & focus listeners for sticky-floating + intelligent auto-hide
+  // Scroll & focus listeners for sticky-floating + intelligent auto-hide (Pro Mode only)
   useEffect(() => {
+    if (!proModeActive) {
+      isFloatingRef.current = false;
+      setIsFloating(false);
+      setDockHidden(false);
+      clearHideTimer();
+      return;
+    }
     lastScrollYRef.current = window.scrollY;
     let rafId: number | null = null;
 
@@ -158,16 +167,40 @@ export function AdminFloatingMenu({
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       clearHideTimer();
     };
-  }, [clearHideTimer, scheduleAutoHide]);
+  }, [clearHideTimer, proModeActive, scheduleAutoHide]);
 
   const items = useMemo(
     () => [
       {
         id: 'notes' as const,
-        fullLabel: en ? `Notes (${notesCount})` : `Daftar Catatan (${notesCount})`,
-        shortLabel: en ? `Notes (${notesCount})` : `Catatan (${notesCount})`,
-        microLabel: en ? `Notes (${notesCount})` : `Catatan (${notesCount})`,
-        subtitle: en ? 'Browse, search & manage posts' : 'Cari, filter & kelola artikel',
+        fullLabel: proModeActive
+          ? en
+            ? `Notes (${notesCount})`
+            : `Daftar Catatan (${notesCount})`
+          : en
+          ? `My Stories (${notesCount})`
+          : `Cerita saya (${notesCount})`,
+        shortLabel: proModeActive
+          ? en
+            ? `Notes (${notesCount})`
+            : `Catatan (${notesCount})`
+          : en
+          ? `My Stories (${notesCount})`
+          : `Cerita saya (${notesCount})`,
+        microLabel: proModeActive
+          ? en
+            ? `Notes (${notesCount})`
+            : `Tulisan (${notesCount})`
+          : en
+          ? `My Stories (${notesCount})`
+          : `Cerita saya (${notesCount})`,
+        subtitle: proModeActive
+          ? en
+            ? 'Browse, search & manage posts'
+            : 'Cari, filter & kelola artikel'
+          : en
+          ? 'All stories you have written'
+          : 'Semua cerita yang kamu tulis',
         icon: FileText,
         badge: notesCount,
         colors: paletteColors.notes,
@@ -177,29 +210,47 @@ export function AdminFloatingMenu({
         fullLabel: isEditingNote
           ? en
             ? 'Edit Note'
-            : 'Edit Catatan'
+            : 'Edit Tulisan'
           : en
           ? 'Write New'
           : 'Tulis Baru',
         shortLabel: isEditingNote ? (en ? 'Edit' : 'Sunting') : en ? 'Write New' : 'Tulis Baru',
-        microLabel: isEditingNote ? (en ? 'Edit' : 'Edit') : en ? 'New' : 'Tulis Baru',
+        microLabel: isEditingNote ? (en ? 'Edit' : 'Edit') : en ? 'New' : 'Tulis',
         subtitle: isEditingNote
           ? en
-            ? 'Editing selected article'
-            : 'Sedang menyunting artikel'
+            ? 'Editing selected story'
+            : 'Sedang menyunting tulisan'
           : en
-          ? 'Write & format new article'
-          : 'Tulis & terbitkan artikel baru',
+          ? 'Write & format new story'
+          : 'Tulis & terbitkan cerita baru',
         icon: Edit3,
         badge: null as number | null,
         colors: paletteColors.editor,
       },
       {
         id: 'stats' as const,
-        fullLabel: en ? 'Statistics' : 'Statistik',
-        shortLabel: en ? 'Stats' : 'Statistik',
-        microLabel: en ? 'Stats' : 'Stats',
-        subtitle: en ? 'Human readers & bot crawlers' : 'Pembaca & log crawler bot',
+        fullLabel: proModeActive
+          ? en
+            ? 'Statistics'
+            : 'Statistik'
+          : en
+          ? 'Popularity'
+          : 'Popularitas',
+        shortLabel: proModeActive
+          ? en
+            ? 'Stats'
+            : 'Statistik'
+          : en
+          ? 'Popular'
+          : 'Populer',
+        microLabel: en ? 'Stats' : 'Populer',
+        subtitle: proModeActive
+          ? en
+            ? 'Human readers & bot crawlers'
+            : 'Pembaca & log crawler bot'
+          : en
+          ? 'Human readers & popular milestones'
+          : 'Pembaca manusia & pencapaian populer',
         icon: BarChart3,
         badge: null as number | null,
         colors: paletteColors.stats,
@@ -209,23 +260,52 @@ export function AdminFloatingMenu({
         fullLabel: en ? 'Comments' : 'Komentar',
         shortLabel: en ? 'Comments' : 'Komentar',
         microLabel: en ? 'Comments' : 'Komentar',
-        subtitle: en ? 'Moderation, SEO filter & Turnstile' : 'Moderasi, filter SEO & Turnstile',
+        subtitle: proModeActive
+          ? en
+            ? 'Moderation, SEO filter & Turnstile'
+            : 'Moderasi, filter SEO & Turnstile'
+          : en
+          ? 'Moderate reader comments'
+          : 'Kelola komentar dari pembaca',
         icon: MessageSquareText,
         badge: null as number | null,
         colors: paletteColors.comments,
       },
       {
         id: 'settings' as const,
-        fullLabel: en ? 'Appearance & Config' : 'Tampilan & Config',
-        shortLabel: en ? 'Config' : 'Tampilan',
-        microLabel: en ? 'Config' : 'Config',
-        subtitle: en ? 'Palette, hero, brand & SEO' : 'Palet warna, hero & pengaturan',
+        fullLabel: proModeActive
+          ? en
+            ? 'Appearance & Config'
+            : 'Tampilan & Config'
+          : en
+          ? 'Look & Profile'
+          : 'Tampilan & Profil',
+        shortLabel: proModeActive
+          ? en
+            ? 'Config'
+            : 'Tampilan'
+          : en
+          ? 'Style'
+          : 'Tampilan',
+        microLabel: en ? 'Style' : 'Tampilan',
+        subtitle: proModeActive
+          ? en
+            ? 'Palette, hero, brand & SEO'
+            : 'Palet warna, hero & pengaturan'
+          : en
+          ? 'Themes, blog name & cover'
+          : 'Tema warna, nama blog & sampul',
         icon: Settings,
         badge: null as number | null,
         colors: paletteColors.settings,
       },
     ],
-    [en, isEditingNote, notesCount, paletteColors]
+    [en, isEditingNote, notesCount, paletteColors, proModeActive]
+  );
+
+  const visibleItems = useMemo(
+    () => (proModeActive ? items : items.slice(0, 1)),
+    [items, proModeActive]
   );
 
   const activeItem = items.find((item) => item.id === tab) || items[0];
@@ -253,9 +333,13 @@ export function AdminFloatingMenu({
         <nav
           ref={inlineNavRef}
           aria-label={en ? 'Workspace Main Menu' : 'Menu Induk Ruang Editorial'}
-          className="flex sm:grid sm:grid-cols-5 items-center gap-1.5 sm:gap-2.5 lg:gap-3 w-full"
+          className={
+            proModeActive
+              ? 'flex sm:grid sm:grid-cols-5 items-center gap-1.5 sm:gap-2.5 lg:gap-3 w-full'
+              : 'flex items-center gap-2 w-full'
+          }
         >
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
             return (
@@ -274,8 +358,8 @@ export function AdminFloatingMenu({
                 }}
                 className={`group relative flex items-center rounded-xl border transition-all duration-150 bg-[var(--menu-bg)] hover:bg-[var(--menu-hover)] min-h-[46px] sm:min-h-[50px] lg:min-h-[54px] ${
                   active
-                    ? 'flex-1 sm:flex-initial justify-start px-3 sm:px-3.5 gap-2 sm:gap-2.5 ring-2 ring-offset-2 ring-offset-white dark:ring-offset-slate-950 ring-slate-900 dark:ring-white shadow-md opacity-100'
-                    : 'w-11 sm:w-auto shrink-0 justify-center sm:justify-start px-0 sm:px-3 lg:px-3.5 sm:gap-2.5 opacity-[0.88] hover:opacity-100 hover:-translate-y-0.5 hover:shadow-sm'
+                    ? `${proModeActive ? 'flex-1 sm:flex-initial' : ''} justify-start px-3.5 sm:px-4 gap-2 sm:gap-2.5 ring-2 ring-offset-2 ring-offset-white dark:ring-offset-slate-950 ring-slate-900 dark:ring-white shadow-md opacity-100`
+                    : `${proModeActive ? 'w-11 sm:w-auto justify-center sm:justify-start px-0 sm:px-3 lg:px-3.5 sm:gap-2.5' : 'px-3.5 sm:px-4 gap-2 sm:gap-2.5'} shrink-0 opacity-[0.88] hover:opacity-100 hover:-translate-y-0.5 hover:shadow-sm`
                 }`}
               >
                 <span
@@ -284,7 +368,7 @@ export function AdminFloatingMenu({
                 >
                   <Icon className="w-4 h-4" />
                   {!active && item.badge !== null && (
-                    <span className="sm:hidden absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-[10px] font-bold leading-none flex items-center justify-center shadow-xs">
+                    <span className="sm:hidden absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 rounded-md bg-slate-900 text-white dark:bg-white dark:text-slate-900 text-[10px] font-bold leading-none flex items-center justify-center shadow-xs tabular-nums">
                       {item.badge}
                     </span>
                   )}

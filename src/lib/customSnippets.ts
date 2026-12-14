@@ -229,14 +229,29 @@ function injectSlotHtml(
  * Menyuntikkan snippet HTML/JS kustom ke <head> dan <body> secara dinamis.
  * Menghindari injeksi ulang apabila SSR/Edge sudah menyisipkan signature yang identik.
  */
+function isSafeNonPlaceholderSnippet(raw: string): boolean {
+  const text = raw.trim();
+  if (!text) return false;
+  if (/javascript\s*:|YOUR_[A-Z0-9_]+|KODE_[A-Z0-9_]+|G-XXXXXXXXXX|GTM-XXXXXXX|ca-pub-X+|ca-pub-1234567890123456/i.test(text)) {
+    return false;
+  }
+  return true;
+}
+
 export function syncCustomSnippets(config: DevLogConfig, isAdminRoute: boolean): void {
   if (typeof document === 'undefined') return;
 
   const snippets = normalizeCustomSnippetsConfig(config.site.customSnippets);
   const shouldInject = snippets.enabled && !(snippets.publicOnly && isAdminRoute);
 
-  const targetHeadSig = shouldInject ? computeSnippetSignature(snippets.headHtml) : '';
-  const targetBodySig = shouldInject ? computeSnippetSignature(snippets.bodyHtml) : '';
+  const targetHeadSig =
+    shouldInject && isSafeNonPlaceholderSnippet(snippets.headHtml)
+      ? computeSnippetSignature(snippets.headHtml)
+      : '';
+  const targetBodySig =
+    shouldInject && isSafeNonPlaceholderSnippet(snippets.bodyHtml)
+      ? computeSnippetSignature(snippets.bodyHtml)
+      : '';
 
   const ssrHeadMeta = document.querySelector<HTMLMetaElement>(
     'meta[name="mindlog-ssr-snippets-head"]'

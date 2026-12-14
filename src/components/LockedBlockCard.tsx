@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { decryptSecretText } from '../lib/crypto';
 import { isEnglishLang } from '../lib/i18n';
 import { renderSafeMarkdownHtml } from '../lib/markdown';
+import { recordMicroProgressAction } from '../lib/teenProgress';
 import type { LockedBlock, SiteLanguage } from '../types/note';
 
 interface LockedBlockCardProps {
@@ -26,8 +27,8 @@ export function LockedBlockCard({ block, language = 'id-ID' }: LockedBlockCardPr
     rawHint === 'Konten Terenkripsi' ||
     rawHint === 'Bagian Terkunci'
       ? en
-        ? 'Locked Section'
-        : 'Bagian Terkunci'
+        ? 'Secret Note'
+        : 'Catatan Rahasia'
       : rawHint;
 
   const handleUnlock = async (e: React.FormEvent) => {
@@ -43,6 +44,7 @@ export function LockedBlockCard({ block, language = 'id-ID' }: LockedBlockCardPr
       const plain = await decryptSecretText(block.payload, password, en);
       setDecryptedText(plain);
       setPassword('');
+      recordMicroProgressAction('secret-unlock');
     } catch (err) {
       setErrorMsg(
         err instanceof Error

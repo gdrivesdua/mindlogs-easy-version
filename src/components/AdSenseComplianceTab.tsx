@@ -12,9 +12,11 @@ import {
   Globe,
   Image as ImageIcon,
   Layers,
+  Lock,
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Unlock,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -31,6 +33,14 @@ import {
   parseAdSenseUnitSnippet,
 } from '../lib/adsense';
 import { DEFAULT_CONTACT_NOTE_EN, DEFAULT_CONTACT_NOTE_ID, isEnglishLang } from '../lib/i18n';
+import {
+  clearStoredAdSenseProof,
+  getStoredAdSenseProof,
+  hasVerifiedAdSenseGate2Proof,
+  isDummyNumericId,
+  isNonDummyAdSlotId,
+  saveStoredAdSenseProof,
+} from '../lib/proProofValidation';
 import type { StorageAdapter } from '../lib/storage/adapter';
 import type {
   AdSenseConfig,
@@ -91,6 +101,12 @@ export function AdSenseComplianceTab({
   const [showHeroPromoPreview, setShowHeroPromoPreview] = useState(false);
   const [syncingAdsTxt, setSyncingAdsTxt] = useState(false);
   const [d1WorkerMissingHeroAd, setD1WorkerMissingHeroAd] = useState(false);
+  const [proofSnippet, setProofSnippet] = useState<string>(
+    () => getStoredAdSenseProof()?.proofSnippet || ''
+  );
+  const [adsenseProofVerified, setAdsenseProofVerified] = useState<boolean>(() =>
+    hasVerifiedAdSenseGate2Proof(config.adsense.publisherId)
+  );
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const onChangeDraftRef = useRef(onChangeDraft);
   onChangeDraftRef.current = onChangeDraft;
@@ -157,6 +173,57 @@ export function AdSenseComplianceTab({
     [form.publisherId, en]
   );
   const parsedPub = useMemo(() => normalizePublisherId(form.publisherId), [form.publisherId]);
+  const publisherIdIsReal = useMemo(
+    () => Boolean(parsedPub && !isDummyNumericId(parsedPub.pubOnly.replace('pub-', ''))),
+    [parsedPub]
+  );
+
+  useEffect(() => {
+    setAdsenseProofVerified(hasVerifiedAdSenseGate2Proof(form.publisherId));
+  }, [form.publisherId]);
+
+  const gate2Unlocked = publisherIdIsReal && adsenseProofVerified;
+
+  const handleVerifyAdSenseProof = () => {
+    setFeedback(null);
+    const res = saveStoredAdSenseProof(form.publisherId, proofSnippet, en);
+    if (!res.valid) {
+      setAdsenseProofVerified(false);
+      setFeedback({ type: 'err', text: res.detail });
+      return;
+    }
+    setAdsenseProofVerified(true);
+    setFeedback({ type: 'ok', text: res.detail });
+  };
+
+  const handleResetAdSenseProof = () => {
+    clearStoredAdSenseProof();
+    setAdsenseProofVerified(false);
+    setProofSnippet('');
+    updateForm((prev) => ({
+      ...prev,
+      enableVerificationScript: false,
+      manualAds: {
+        ...normalizeManualAdsConfig(prev.manualAds),
+        approvedByAdsense: false,
+        enabled: false,
+      },
+      heroArticleAd:
+        normalizeHeroArticleAdConfig(prev.heroArticleAd).mode === 'adsense'
+          ? {
+              ...normalizeHeroArticleAdConfig(prev.heroArticleAd),
+              enabled: false,
+              mode: 'off',
+            }
+          : normalizeHeroArticleAdConfig(prev.heroArticleAd),
+    }));
+    setFeedback({
+      type: 'ok',
+      text: en
+        ? 'AdSense proof cleared. Monetization switches are locked again.'
+        : 'Bukti AdSense direset. Saklar monetisasi kembali terkunci aman.',
+    });
+  };
 
   const passedCount = auditItems.filter((i) => i.status === 'pass').length;
 
@@ -285,6 +352,24 @@ export function AdSenseComplianceTab({
     }
 
     const normalizedManual = normalizeManualAdsConfig(form.manualAds);
+    const normalizedHeroAd = normalizeHeroArticleAdConfig(form.heroArticleAd);
+
+    if (
+      (form.enableVerificationScript ||
+        normalizedManual.approvedByAdsense ||
+        normalizedManual.enabled ||
+        (normalizedHeroAd.enabled && normalizedHeroAd.mode === 'adsense')) &&
+      !gate2Unlocked
+    ) {
+      setFeedback({
+        type: 'err',
+        text: en
+          ? 'Gate 2 Locked: Enter a real (non-dummy) Publisher ID and verify your official AdSense <script> or ads.txt proof before enabling AdSense monetization.'
+          : 'Gerbang Mode Pro Terkunci: Masukkan Publisher ID asli (bukan dummy) dan verifikasi bukti kode resmi AdSense (<script> atau baris ads.txt) sebelum mengaktifkan monetisasi.',
+      });
+      return;
+    }
+
     const slotKeys: ManualSlotKey[] = ['topArticle', 'midArticle', 'bottomArticle'];
     for (const key of slotKeys) {
       const s = normalizedManual[key];
@@ -307,9 +392,23 @@ export function AdSenseComplianceTab({
         });
         return;
       }
+      if (
+        normalizedManual.enabled &&
+        normalizedManual.approvedByAdsense &&
+        s.enabled &&
+        s.slotId &&
+        !isNonDummyAdSlotId(s.slotId)
+      ) {
+        setFeedback({
+          type: 'err',
+          text: en
+            ? `Slot "${key}" uses a dummy/repeating Slot ID (${s.slotId}). Replace it with a real Google AdSense unit ID.`
+            : `Slot "${key}" memakai Slot ID contoh/dummy (${s.slotId}). Ganti dengan ID unit iklan Google AdSense yang asli.`,
+        });
+        return;
+      }
     }
 
-    const normalizedHeroAd = normalizeHeroArticleAdConfig(form.heroArticleAd);
     const rawHeroSlot = (form.heroArticleAd?.slotId || '').trim();
     if (rawHeroSlot && !normalizeAdSlotId(rawHeroSlot)) {
       setFeedback({
@@ -317,6 +416,20 @@ export function AdSenseComplianceTab({
         text: en
           ? 'Invalid Hero Slot ID. Use 6–20 numeric digits from your AdSense ad unit.'
           : 'Format Slot ID Hero AdSense tidak valid. Gunakan 6–20 digit angka dari unit iklan AdSense Anda.',
+      });
+      return;
+    }
+    if (
+      normalizedHeroAd.enabled &&
+      (normalizedHeroAd.mode === 'adsense' || (normalizedHeroAd.mode === 'rotated-both' && normalizedHeroAd.slotId)) &&
+      normalizedHeroAd.slotId &&
+      !isNonDummyAdSlotId(normalizedHeroAd.slotId)
+    ) {
+      setFeedback({
+        type: 'err',
+        text: en
+          ? 'Hero AdSense Slot ID looks like a dummy/placeholder number. Enter your real AdSense unit ID.'
+          : 'Slot ID Hero AdSense terdeteksi sebagai angka dummy/contoh. Masukkan ID unit AdSense asli Anda.',
       });
       return;
     }
@@ -716,10 +829,102 @@ export function AdSenseComplianceTab({
           />
         </div>
 
+        {/* Gate 2: AdSense Code Proof Verification */}
+        <div
+          className={`rounded-xl border p-4 space-y-3 ${
+            gate2Unlocked
+              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/75 dark:bg-emerald-950/25'
+              : 'border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/25'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {gate2Unlocked ? (
+                <Unlock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              )}
+              <h4 className="text-xs sm:text-sm font-display font-bold text-slate-900 dark:text-white">
+                {en
+                  ? 'Gate 2: Real AdSense Code Proof Verification'
+                  : 'Gerbang Ke-2: Verifikasi Bukti Kode AdSense Resmi'}
+              </h4>
+            </div>
+            <span
+              className={`text-[11px] font-bold ${
+                gate2Unlocked
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              {gate2Unlocked
+                ? en
+                  ? 'Proof Verified — Monetization Unlocked ✓'
+                  : 'Bukti Valid — Monetisasi Terbuka ✓'
+                : en
+                ? 'Locked Until Real Code Verified'
+                : 'Terkunci Sampai Bukti Valid'}
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+            {en
+              ? 'Even in Mode Pro, AdSense Auto Ads and manual ad slot switches stay safely locked until you enter a real (non-dummy) Publisher ID and paste your official Google AdSense <script> tag or ads.txt line matching that ID.'
+              : 'Walaupun sudah membuka Mode Pro, saklar iklan AdSense tetap terkunci aman sampai kamu memasukkan Publisher ID asli (bukan dummy) serta menempelkan bukti skrip resmi Google AdSense (<script>) atau baris ads.txt yang cocok.'}
+          </p>
+
+          <div>
+            <label htmlFor="adsense-gate2-proof" className="block text-[11px] font-semibold mb-1 text-slate-700 dark:text-slate-300">
+              {en
+                ? 'Paste Official AdSense <script> Snippet or ads.txt Line'
+                : 'Tempel Bukti Kode <script> AdSense Resmi atau Baris ads.txt'}
+            </label>
+            <textarea
+              id="adsense-gate2-proof"
+              rows={3}
+              spellCheck={false}
+              value={proofSnippet}
+              onChange={(e) => setProofSnippet(e.target.value)}
+              placeholder={
+                '<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-..." crossorigin="anonymous"></script>'
+              }
+              className="w-full p-2.5 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleVerifyAdSenseProof}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg ml-cta-btn min-h-[38px]"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{en ? 'Verify AdSense Proof' : 'Verifikasi Bukti AdSense'}</span>
+            </button>
+
+            {gate2Unlocked && (
+              <button
+                type="button"
+                onClick={handleResetAdSenseProof}
+                className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[38px]"
+              >
+                {en ? 'Clear Proof & Re-Lock' : 'Reset Bukti & Kunci Lagi'}
+              </button>
+            )}
+          </div>
+        </div>
+
         <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+          <label
+            className={`flex items-start gap-2.5 text-xs ${
+              !gate2Unlocked && !form.enableVerificationScript
+                ? 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                : 'text-slate-700 dark:text-slate-300 cursor-pointer'
+            }`}
+          >
             <input
               type="checkbox"
+              disabled={!gate2Unlocked && !form.enableVerificationScript}
               checked={form.enableVerificationScript}
               onChange={(e) =>
                 updateForm((p) => ({ ...p, enableVerificationScript: e.target.checked }))
@@ -821,9 +1026,16 @@ export function AdSenseComplianceTab({
           </div>
 
           <div className="rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white/85 dark:bg-slate-950/70 p-4 space-y-3">
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label
+              className={`flex items-start gap-2.5 text-xs ${
+                !gate2Unlocked && !manualAds.approvedByAdsense
+                  ? 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : 'text-slate-700 dark:text-slate-300 cursor-pointer'
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={!gate2Unlocked && !manualAds.approvedByAdsense}
                 checked={manualAds.approvedByAdsense}
                 onChange={(e) =>
                   updateManualAds((prev) => ({
@@ -848,9 +1060,16 @@ export function AdSenseComplianceTab({
               </span>
             </label>
 
-            <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <label
+              className={`flex items-start gap-2.5 text-xs ${
+                !gate2Unlocked && !manualAds.enabled
+                  ? 'text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : 'text-slate-700 dark:text-slate-300 cursor-pointer'
+              }`}
+            >
               <input
                 type="checkbox"
+                disabled={!gate2Unlocked && !manualAds.enabled}
                 checked={manualAds.enabled}
                 onChange={(e) =>
                   updateManualAds((prev) => ({
@@ -1262,10 +1481,12 @@ export function AdSenseComplianceTab({
                     ] as const
                   ).map((opt) => {
                     const selected = heroArticleAd.mode === opt.id;
+                    const lockedAdsenseOption = opt.id === 'adsense' && !gate2Unlocked && !selected;
                     return (
                       <button
                         key={opt.id}
                         type="button"
+                        disabled={lockedAdsenseOption}
                         onClick={() =>
                           updateHeroArticleAd({
                             mode: opt.id,
@@ -1274,7 +1495,9 @@ export function AdSenseComplianceTab({
                         }
                         aria-pressed={selected}
                         className={`text-left p-2.5 rounded-lg border transition-colors ${
-                          selected
+                          lockedAdsenseOption
+                            ? 'border-slate-200 dark:border-slate-800 bg-slate-100/75 dark:bg-slate-900/40 opacity-60 cursor-not-allowed'
+                            : selected
                             ? 'border-blue-600 bg-blue-50/90 dark:border-blue-500 dark:bg-blue-950/40'
                             : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
@@ -1283,7 +1506,11 @@ export function AdSenseComplianceTab({
                           {opt.title}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                          {opt.desc}
+                          {lockedAdsenseOption
+                            ? en
+                              ? 'Verify AdSense proof above to unlock.'
+                              : 'Verifikasi bukti AdSense di atas untuk membuka.'
+                            : opt.desc}
                         </p>
                       </button>
                     );

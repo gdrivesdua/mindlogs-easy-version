@@ -68,6 +68,8 @@ interface NavbarProps {
   onHeaderQuickCompose?: () => void;
   onHeaderQuickConfig?: () => void;
   hasCurrentNote?: boolean;
+  proModeActive?: boolean;
+  hideTagsNav?: boolean;
   onEditCurrentNote?: () => void;
   onPolishCurrentNote?: () => void;
   onLogout?: () => void;
@@ -101,6 +103,8 @@ export function Navbar({
   onHeaderQuickCompose,
   onHeaderQuickConfig,
   hasCurrentNote = false,
+  proModeActive = false,
+  hideTagsNav = false,
   onEditCurrentNote,
   onPolishCurrentNote,
   onLogout,
@@ -112,7 +116,7 @@ export function Navbar({
 
   const navItems: Array<{ id: 'home' | 'tags' | 'about' | 'contact'; label: string }> = [
     { id: 'home', label: en ? 'Notes' : 'Catatan' },
-    { id: 'tags', label: en ? 'Tags' : 'Arsip Tag' },
+    ...(!hideTagsNav ? [{ id: 'tags' as const, label: en ? 'Tags' : 'Arsip Tag' }] : []),
     { id: 'about', label: en ? 'About' : 'Tentang' },
     { id: 'contact', label: en ? 'Contact' : 'Kontak' },
   ];
@@ -257,7 +261,9 @@ export function Navbar({
                       ? en
                         ? 'Saved!'
                         : 'Tersimpan!'
-                      : 'Save Config'}
+                      : en
+                      ? 'Save Settings'
+                      : 'Simpan Pengaturan'}
                   </span>
                 </button>
               ) : adminTab === 'editor' ? (
@@ -291,30 +297,32 @@ export function Navbar({
                 </button>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileOpen(false);
-                      onHeaderQuickCompose?.();
-                    }}
-                    title={en ? 'Write New' : 'Tulis Baru'}
-                    className="inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[#15803d] hover:bg-[#166534] text-white transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
-                  >
-                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                    <span>{en ? 'Write New' : 'Tulis Baru'}</span>
-                  </button>
+                  {proModeActive && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        onHeaderQuickCompose?.();
+                      }}
+                      title={en ? 'Write New' : 'Tulis Baru'}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg bg-[#15803d] hover:bg-[#166534] text-white transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                    >
+                      <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                      <span>{en ? 'Write New' : 'Tulis Baru'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setMobileOpen(false);
                       onHeaderQuickConfig?.();
                     }}
-                    aria-label={en ? 'Config' : 'Config'}
-                    title={en ? 'Config' : 'Config'}
+                    aria-label={en ? 'Settings' : 'Pengaturan'}
+                    title={en ? 'Settings' : 'Pengaturan'}
                     className="inline-flex items-center justify-center gap-1 px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
                   >
                     <Settings className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden sm:inline">Config</span>
+                    <span className="hidden sm:inline">{en ? 'Settings' : 'Pengaturan'}</span>
                   </button>
                 </>
               )}
@@ -353,7 +361,7 @@ export function Navbar({
                   <span className="hidden sm:inline">{en ? 'Edit Note' : 'Edit Catatan'}</span>
                 </button>
               )}
-              {onPolishCurrentNote && (
+              {proModeActive && onPolishCurrentNote && (
                 <button
                   type="button"
                   onClick={() => {
@@ -403,7 +411,7 @@ export function Navbar({
                 }}
                 className="hidden md:inline-flex items-center justify-center px-4 py-2 text-[12px] font-semibold rounded-lg ml-cta-btn transition-colors whitespace-nowrap shrink-0 min-h-[40px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ml-accent)]"
               >
-                Editor Room
+                {en ? 'Writing Studio' : 'Ruang Tulis'}
               </button>
               {isAuthenticated && onLogout && (
                 <button
@@ -480,7 +488,7 @@ export function Navbar({
               }}
               className="w-full text-center px-4 py-2.5 rounded-lg text-sm font-semibold ml-inv-cta-btn transition-colors min-h-[44px]"
             >
-              Editor Room
+              {en ? 'Writing Studio' : 'Ruang Tulis'}
             </button>
           </div>
         </div>

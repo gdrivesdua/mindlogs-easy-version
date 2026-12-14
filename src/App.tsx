@@ -39,6 +39,14 @@ import {
   readInitialPreloadedNotes,
   StorageAdapter,
 } from './lib/storage/adapter';
+import { ConfettiCelebration } from './components/ConfettiCelebration';
+import {
+  evaluateProReadiness,
+  getEffectiveProMode,
+  getTeenProgress,
+  TEEN_PROGRESS_EVENT,
+  type TeenProgressState,
+} from './lib/teenProgress';
 import { buildFrontpageSocialCopy } from './lib/socialSeoCopy';
 import type { AdminSession, DevLogConfig, Note, NoteStatus } from './types/note';
 
@@ -248,6 +256,24 @@ export default function App() {
   const saveConfigHandlerRef = useRef<(() => Promise<void>) | null>(null);
   const saveNoteHandlerRef = useRef<(() => void) | null>(null);
   const [jsonLd, setJsonLd] = useState<Record<string, unknown>>({});
+  const [teenProgress, setTeenProgress] = useState<TeenProgressState>(() => getTeenProgress());
+  const [easyFocusCanvasActive, setEasyFocusCanvasActive] = useState(false);
+
+  const isFocusCanvasOverlay =
+    activeRoute === 'admin' &&
+    session.authenticated &&
+    adminTab === 'editor' &&
+    easyFocusCanvasActive;
+
+  useEffect(() => {
+    const syncProgress = () => setTeenProgress(getTeenProgress());
+    window.addEventListener(TEEN_PROGRESS_EVENT, syncProgress);
+    window.addEventListener('storage', syncProgress);
+    return () => {
+      window.removeEventListener(TEEN_PROGRESS_EVENT, syncProgress);
+      window.removeEventListener('storage', syncProgress);
+    };
+  }, []);
 
   const handleRegisterSaveConfig = useCallback((handler: (() => Promise<void>) | null) => {
     saveConfigHandlerRef.current = handler;
@@ -476,6 +502,23 @@ export default function App() {
 
   const en = isEnglishLang(config.site.language);
 
+  const proReadiness = useMemo(
+    () => evaluateProReadiness(notes, config, teenProgress, session),
+    [notes, config, teenProgress, session]
+  );
+
+  const proModeActive = useMemo(() => {
+    if (!proReadiness.proGateUnlocked) return false;
+    if (proReadiness.isDeveloperBypass) {
+      try {
+        return window.localStorage.getItem('devlog_settings_experience_mode') !== 'newbie';
+      } catch {
+        return true;
+      }
+    }
+    return getEffectiveProMode(true);
+  }, [proReadiness.proGateUnlocked, proReadiness.isDeveloperBypass, teenProgress]);
+
   const pageShareMeta = useMemo(() => {
     const base = (
       config.site.baseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
@@ -691,7 +734,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col ml-canvas text-slate-900 dark:text-slate-100">
-      <Navbar
+      {!isFocusCanvasOverlay && (
+        <Navbar
         logoText={config.site.logoText}
         language={config.site.language}
         baseUrl={config.site.baseUrl}
@@ -735,6 +779,13 @@ export default function App() {
         hasCurrentNote={
           activeRoute === 'note' && Boolean(currentNote && !isCurrentNoteStubLoading)
         }
+        proModeActive={proModeActive}
+        hideTagsNav={
+          activeRoute === 'admin' &&
+          session.authenticated &&
+          !proModeActive &&
+          publishedNotes.length < 3
+        }
         onEditCurrentNote={
           activeRoute === 'note' && currentNote && !isCurrentNoteStubLoading
             ? () => {
@@ -762,7 +813,8 @@ export default function App() {
             : undefined
         }
         onLogout={handleLogout}
-      />
+        />
+      )}
 
       <div className="flex-1">
         {activeRoute === 'home' && (
@@ -793,7 +845,36 @@ export default function App() {
         )}
 
         {activeRoute === 'seo' && (
-          <SeoInspectorView config={config} notes={notes} currentJsonLd={jsonLd} />
+          proReadiness.proGateUnlocked ? (
+            <SeoInspectorView config={config} notes={notes} currentJsonLd={jsonLd} />
+          ) : (
+            <main className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
+              <h1 className="text-xl font-display font-bold text-slate-900 dark:text-white">
+                {en ? 'Mode Pro Feature Locked' : 'Fitur Mode Pro Masih Terkunci'}
+              </h1>
+              <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                {en
+                  ? 'Sitemap & JSON-LD Inspector unlocks automatically after you complete the 5 Mode Easy milestones and readiness quiz.'
+                  : 'Inspektor Sitemap & JSON-LD baru terbuka setelah kamu menyelesaikan 5 syarat Mode Easy dan Kuis Kesiapan Mode Pro.'}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => navigateUrl('home')}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  {en ? 'Back to Home' : 'Kembali ke Beranda'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenAdmin}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg ml-cta-btn"
+                >
+                  {en ? 'Open Writing Studio' : 'Buka Ruang Tulis'}
+                </button>
+              </div>
+            </main>
+          )
         )}
 
         {(activeRoute === 'about' ||
@@ -878,18 +959,21 @@ export default function App() {
             onThemeModeChanged={(mode) => setIsDark(mode === 'dark')}
             onOpenNotePublic={(slug) => navigateUrl('note', slug)}
             onOpenLegalPage={(page) => navigateUrl(page)}
+            proReadiness={proReadiness}
+            proModeActive={proModeActive}
+            onEasyFocusChange={setEasyFocusCanvasActive}
           />
         )}
 
         {activeRoute === 'admin' && !session.authenticated && (
           <main className="max-w-xl mx-auto px-4 py-16 text-center">
             <h1 className="text-xl font-display font-bold text-slate-900 dark:text-white">
-              {en ? 'Editor Room Locked' : 'Editor Room Terkunci'}
+              {en ? 'Writing Studio Locked' : 'Ruang Tulis Terkunci'}
             </h1>
             <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
               {en
-                ? 'Please authenticate first to manage notes and vault settings.'
-                : 'Silakan autentikasi terlebih dahulu untuk mengelola catatan dan pengaturan vault.'}
+                ? 'Sign in first to write stories and personalize your blog.'
+                : 'Masuk terlebih dahulu untuk mulai menulis dan mengatur tampilan blogmu.'}
             </p>
             <button
               type="button"
@@ -918,6 +1002,7 @@ export default function App() {
       </div>
 
       {/* Quiet Editorial Footer + AdSense Compliance Trust Navigation */}
+      {!isFocusCanvasOverlay && (
       <footer className="border-t border-slate-200 dark:border-slate-800 ml-surface py-8 mt-12">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col gap-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -975,30 +1060,38 @@ export default function App() {
 
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-5">
-              <a
-                href={buildPageHref('guide', config.site.baseUrl)}
-                onClick={(e) => {
-                  if (isPlainSpaClick(e)) {
-                    e.preventDefault();
-                    navigateUrl('guide');
-                  }
-                }}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors"
-              >
-                {en ? 'Deploy Guide' : 'Panduan Deploy'}
-              </a>
-              <a
-                href={buildPageHref('seo', config.site.baseUrl)}
-                onClick={(e) => {
-                  if (isPlainSpaClick(e)) {
-                    e.preventDefault();
-                    navigateUrl('seo');
-                  }
-                }}
-                className="hover:text-slate-900 dark:hover:text-white transition-colors"
-              >
-                Sitemap &amp; JSON-LD
-              </a>
+              {proModeActive ? (
+                <>
+                  <a
+                    href={buildPageHref('guide', config.site.baseUrl)}
+                    onClick={(e) => {
+                      if (isPlainSpaClick(e)) {
+                        e.preventDefault();
+                        navigateUrl('guide');
+                      }
+                    }}
+                    className="hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    {en ? 'Deploy Guide' : 'Panduan Deploy'}
+                  </a>
+                  <a
+                    href={buildPageHref('seo', config.site.baseUrl)}
+                    onClick={(e) => {
+                      if (isPlainSpaClick(e)) {
+                        e.preventDefault();
+                        navigateUrl('seo');
+                      }
+                    }}
+                    className="hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    Sitemap &amp; JSON-LD
+                  </a>
+                </>
+              ) : (
+                <span className="text-slate-400 dark:text-slate-500">
+                  {en ? 'Mode Easy · Cozy Writing Space' : 'Mode Easy · Ruang Menulis Santai'}
+                </span>
+              )}
             </div>
 
             <button
@@ -1021,6 +1114,7 @@ export default function App() {
           </div>
         </div>
       </footer>
+      )}
 
       <CookieConsentBanner
         enabled={config.adsense.enableCookieNotice && activeRoute !== 'admin'}
@@ -1030,6 +1124,7 @@ export default function App() {
         onOpenPrivacy={() => navigateUrl('privacy')}
       />
 
+      {!isFocusCanvasOverlay && (
       <BannerRotatorDisplay
         rotator={config.site.bannerRotator}
         paletteId={config.site.palette}
@@ -1061,6 +1156,7 @@ export default function App() {
           navigateUrl('home');
         }}
       />
+      )}
 
       {loginModalOpen && (
         <AdminLoginModal
@@ -1069,6 +1165,8 @@ export default function App() {
           onAuthenticated={handleAuthenticated}
         />
       )}
+
+      <ConfettiCelebration language={config.site.language} />
     </div>
   );
 }

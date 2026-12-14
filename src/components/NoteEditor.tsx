@@ -2,16 +2,20 @@ import {
   AlertTriangle,
   AlignLeft,
   Bold,
+  CheckSquare,
   ClipboardPaste,
   Code2,
   Eye,
   FileText,
   Heading2,
   ImagePlus,
+  Info,
   Italic,
+  List,
   Lock,
   Percent,
   Pilcrow,
+  Quote,
   Redo2,
   RotateCcw,
   Save,
@@ -64,9 +68,21 @@ import {
   resolveArticleVisibility,
 } from '../lib/articleVisibility';
 import {
+  getNoteMood,
+  recordMicroProgressAction,
+  recordWritingSaveProgress,
+  setNoteMood,
+  WRITING_MOODS,
+} from '../lib/teenProgress';
+import {
   SHORT_SENTENCE_MAX_WORDS,
   computeEditorTextStats,
 } from '../lib/textStats';
+import {
+  getDailyPromptForDate,
+  getLocalDateKey,
+  type EasySparkCard,
+} from '../lib/writingPrompts';
 import type {
   CommentsConfig,
   CoverDisplayMode,
@@ -76,7 +92,18 @@ import type {
   SiteLanguage,
   VisibilityRuleMode,
 } from '../types/note';
+import { triggerCelebration } from './ConfettiCelebration';
+import { EasyFocusCanvas } from './EasyFocusCanvas';
+import { EasyExitConfirmModal, EasyPublishDrawer } from './EasyPublishDrawer';
 import { LockedBlockCard } from './LockedBlockCard';
+
+export interface EditorPromptDraft {
+  title?: string;
+  contentMd: string;
+  moodId?: string;
+  tags?: string[];
+  promptDate?: string;
+}
 
 interface NoteEditorProps {
   initialNote?: Note | null;
@@ -87,6 +114,10 @@ interface NoteEditorProps {
   isDark?: boolean;
   storage: StorageAdapter;
   existingTags?: string[];
+  proModeActive?: boolean;
+  initialPromptDraft?: EditorPromptDraft | null;
+  onOpenProGate?: () => void;
+  onExperienceModeChange?: (mode: 'newbie' | 'advanced') => void;
   onSaveSuccess: (saved: Note) => void;
   onCancel: () => void;
   onStateChange?: (state: { saving: boolean; status: NoteStatus }) => void;
@@ -135,6 +166,10 @@ export function NoteEditor({
   isDark = false,
   storage,
   existingTags = [],
+  proModeActive = false,
+  initialPromptDraft = null,
+  onOpenProGate,
+  onExperienceModeChange,
   onSaveSuccess,
   onCancel,
   onStateChange,
@@ -143,7 +178,10 @@ export function NoteEditor({
 }: NoteEditorProps) {
   const en = isEnglishLang(language);
   const isEditing = Boolean(initialNote);
+  const easyDraftStorageKey = `mindlog_easy_draft_${initialNote?.slug || initialNote?.id || 'new'}`;
+
   const [editorExperienceMode, setEditorExperienceMode] = useState<'newbie' | 'advanced'>(() => {
+    if (!proModeActive) return 'newbie';
     if (typeof window === 'undefined') return 'newbie';
     try {
       const savedEditor = window.localStorage.getItem(EDITOR_MODE_STORAGE_KEY);
@@ -156,12 +194,94 @@ export function NoteEditor({
     }
   });
 
-  const [title, setTitle] = useState(initialNote?.title || '');
+  const effectiveExperienceMode: 'newbie' | 'advanced' = proModeActive
+    ? editorExperienceMode
+    : 'newbie';
+
+  const restoredDraftRef = useRef<{
+    title?: string;
+    contentMd?: string;
+    selectedMoodId?: string;
+    tags?: string[];
+    status?: NoteStatus;
+    isSecretPrivate?: boolean;
+  } | null>(null);
+
+  if (restoredDraftRef.current === null) {
+    let parsed: {
+      title?: string;
+      contentMd?: string;
+      selectedMoodId?: string;
+      tags?: string[];
+      status?: NoteStatus;
+      isSecretPrivate?: boolean;
+    } = {};
+    if (
+      typeof window !== 'undefined' &&
+      !isEditing &&
+      !initialPromptDraft &&
+      effectiveExperienceMode === 'newbie'
+    ) {
+      try {
+        const rawDraft = window.localStorage.getItem(easyDraftStorageKey);
+        if (rawDraft) {
+          const candidate = JSON.parse(rawDraft);
+          if (
+            candidate &&
+            typeof candidate === 'object' &&
+            (String(candidate.title || '').trim() || String(candidate.contentMd || '').trim())
+          ) {
+            parsed = candidate;
+          }
+        }
+      } catch {
+        // ignore corrupted draft
+      }
+    }
+    restoredDraftRef.current = parsed;
+  }
+
+  const [title, setTitle] = useState(
+    initialNote?.title || initialPromptDraft?.title || restoredDraftRef.current?.title || ''
+  );
   const [slug, setSlug] = useState(initialNote?.slug || '');
   const [manualSlug, setManualSlug] = useState(Boolean(initialNote));
-  const [status, setStatus] = useState<NoteStatus>(initialNote?.status || 'published');
-  const [tags, setTags] = useState<string[]>(initialNote?.tags || []);
+  const [status, setStatus] = useState<NoteStatus>(
+    initialNote?.status || restoredDraftRef.current?.status || 'published'
+  );
+  const [tags, setTags] = useState<string[]>(
+    initialNote?.tags || initialPromptDraft?.tags || restoredDraftRef.current?.tags || []
+  );
   const [tagInput, setTagInput] = useState('');
+  const [selectedMoodId, setSelectedMoodId] = useState<string>(() =>
+    initialNote
+      ? getNoteMood(initialNote)?.id || ''
+      : initialPromptDraft?.moodId || restoredDraftRef.current?.selectedMoodId || ''
+  );
+  const [activePromptDate, setActivePromptDate] = useState<string | null>(
+    () => initialPromptDraft?.promptDate || null
+  );
+  const [showSparkCards, setShowSparkCards] = useState<boolean>(
+    () =>
+      !isEditing &&
+      !initialPromptDraft &&
+      !(initialNote?.contentMd || restoredDraftRef.current?.contentMd || '').trim()
+  );
+  const [mobileEasyPane, setMobileEasyPane] = useState<'write' | 'preview'>('write');
+  const [publishDrawerOpen, setPublishDrawerOpen] = useState(false);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [isSecretPrivate, setIsSecretPrivate] = useState<boolean>(() =>
+    Boolean(
+      (isEditing && initialNote?.status === 'draft') || restoredDraftRef.current?.isSecretPrivate
+    )
+  );
+  const [savedOutcome, setSavedOutcome] = useState<{
+    note: Note;
+    xpEarned: number;
+    streak: number;
+    leveledUpTitle?: string;
+  } | null>(null);
   const [summary, setSummary] = useState(initialNote?.summary || '');
   const [coverImage, setCoverImage] = useState(initialNote?.coverImage || '');
   const [coverSource, setCoverSource] = useState<'generated' | 'manual' | 'inline' | undefined>(
@@ -198,13 +318,22 @@ export function NoteEditor({
     }
   });
   const effectiveCoverResolution: HeroCoverResolution =
-    editorExperienceMode === 'newbie' ? 720 : heroCoverResolution;
-  const [contentMd, setContentMd] = useState(initialNote?.contentMd || '');
+    effectiveExperienceMode === 'newbie' ? 720 : heroCoverResolution;
+  const [contentMd, setContentMd] = useState(
+    initialNote?.contentMd ||
+      initialPromptDraft?.contentMd ||
+      restoredDraftRef.current?.contentMd ||
+      ''
+  );
   const [historyState, setHistoryState] = useState<{
     entries: Array<{ value: string; selStart: number; selEnd: number }>;
     index: number;
   }>(() => {
-    const initial = initialNote?.contentMd || '';
+    const initial =
+      initialNote?.contentMd ||
+      initialPromptDraft?.contentMd ||
+      restoredDraftRef.current?.contentMd ||
+      '';
     return {
       entries: [{ value: initial, selStart: initial.length, selEnd: initial.length }],
       index: 0,
@@ -214,6 +343,7 @@ export function NoteEditor({
   const [editorTab, setEditorTab] = useState<'write' | 'preview'>('write');
   const [saving, setSaving] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
+  const previewTrackedRef = useRef(false);
   const [feedback, setFeedback] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<string | null>(null);
 
@@ -246,6 +376,7 @@ export function NoteEditor({
     null
   );
   const [encrypting, setEncrypting] = useState(false);
+  const [lockError, setLockError] = useState<string | null>(null);
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -260,21 +391,77 @@ export function NoteEditor({
   });
 
   useEffect(() => {
+    onExperienceModeChange?.(effectiveExperienceMode);
+  }, [effectiveExperienceMode, onExperienceModeChange]);
+
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      effectiveExperienceMode !== 'newbie' ||
+      savedOutcome
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      try {
+        if (!title.trim() && !contentMd.trim()) {
+          window.localStorage.removeItem(easyDraftStorageKey);
+        } else {
+          window.localStorage.setItem(
+            easyDraftStorageKey,
+            JSON.stringify({
+              title,
+              contentMd,
+              selectedMoodId,
+              tags,
+              status,
+              isSecretPrivate,
+            })
+          );
+        }
+      } catch {
+        // ignore quota errors
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    effectiveExperienceMode,
+    easyDraftStorageKey,
+    savedOutcome,
+    title,
+    contentMd,
+    selectedMoodId,
+    tags,
+    status,
+    isSecretPrivate,
+  ]);
+
+  useEffect(() => {
     onStateChange?.({ saving, status });
   }, [saving, status, onStateChange]);
 
   useEffect(() => {
     if (!onRegisterSubmit) return;
     onRegisterSubmit(() => {
-      formRef.current?.requestSubmit();
+      if (effectiveExperienceMode === 'newbie') {
+        setDrawerError(null);
+        setPublishDrawerOpen(true);
+      } else {
+        formRef.current?.requestSubmit();
+      }
     });
     return () => {
       onRegisterSubmit(null);
     };
-  }, [onRegisterSubmit]);
+  }, [onRegisterSubmit, effectiveExperienceMode]);
 
   const handleSetEditorExperienceMode = (nextMode: 'newbie' | 'advanced') => {
+    if (!proModeActive && nextMode === 'advanced') {
+      onOpenProGate?.();
+      return;
+    }
     setEditorExperienceMode(nextMode);
+    onExperienceModeChange?.(nextMode);
     try {
       window.localStorage.setItem(EDITOR_MODE_STORAGE_KEY, nextMode);
     } catch {
@@ -421,6 +608,7 @@ export function NoteEditor({
   };
 
   const handleOpenLockModal = () => {
+    setLockError(null);
     const el = textareaRef.current;
     if (el) {
       const start = el.selectionStart;
@@ -432,29 +620,40 @@ export function NoteEditor({
       setLockSelectionRange(null);
       setLockPlainText('');
     }
-    setLockHintLabel(en ? 'Locked Section' : 'Bagian Terkunci');
+    setLockHintLabel(
+      effectiveExperienceMode === 'newbie'
+        ? en
+          ? 'Secret Section'
+          : 'Tulisan Rahasia'
+        : en
+        ? 'Locked Section'
+        : 'Bagian Terkunci'
+    );
     setLockPassword('');
     setLockModalOpen(true);
   };
 
   const handleInsertEncryptedBlock = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLockError(null);
     if (!lockPlainText.trim()) {
-      setFeedback({
-        type: 'error',
-        text: en
+      setLockError(
+        en
           ? 'Secret text content to lock cannot be empty.'
-          : 'Isi teks rahasia yang ingin dikunci tidak boleh kosong.',
-      });
+          : 'Isi tulisan rahasia yang ingin dikunci tidak boleh kosong.'
+      );
       return;
     }
     if (lockPassword.length < 4) {
-      setFeedback({
-        type: 'error',
-        text: en
+      setLockError(
+        effectiveExperienceMode === 'newbie'
+          ? en
+            ? 'Enter a 4-digit PIN or passcode (min. 4 characters).'
+            : 'Masukkan PIN 4 digit atau sandi minimal 4 karakter.'
+          : en
           ? 'Lock password must be at least 4 characters.'
-          : 'Password gembok minimal 4 karakter.',
-      });
+          : 'Password gembok minimal 4 karakter.'
+      );
       return;
     }
 
@@ -467,17 +666,23 @@ export function NoteEditor({
       setLockModalOpen(false);
       setLockPlainText('');
       setLockPassword('');
+      setLockError(null);
+      recordMicroProgressAction('secret-create');
       setFeedback({
         type: 'info',
-        text: en
-          ? 'Block encrypted with AES-GCM 256-bit and inserted into your note.'
-          : 'Blok berhasil dienkripsi dengan AES-GCM 256-bit dan disisipkan ke catatan.',
+        text:
+          effectiveExperienceMode === 'newbie'
+            ? en
+              ? 'Secret section locked with your PIN/passcode and added!'
+              : 'Tulisan rahasia berhasil dikunci dengan PIN/sandi dan disisipkan!'
+            : en
+            ? 'Block encrypted with AES-GCM 256-bit and inserted into your note.'
+            : 'Blok berhasil dienkripsi dengan AES-GCM 256-bit dan disisipkan ke catatan.',
       });
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : en ? 'Failed to encrypt text.' : 'Gagal mengenkripsi teks.',
-      });
+      setLockError(
+        err instanceof Error ? err.message : en ? 'Failed to encrypt text.' : 'Gagal mengenkripsi teks.'
+      );
     } finally {
       setEncrypting(false);
     }
@@ -640,9 +845,14 @@ export function NoteEditor({
         const nextKb = Math.round(compressed.sizeBytes / 1024);
         setFeedback({
           type: 'info',
-          text: en
-            ? `Image compressed to WebP (${origKb} KB → ${nextKb} KB) and inserted.`
-            : `Gambar dikompresi ke WebP (${origKb} KB → ${nextKb} KB) dan disisipkan.`,
+          text:
+            effectiveExperienceMode === 'newbie'
+              ? en
+                ? 'Photo optimized and added to your story!'
+                : 'Foto berhasil dioptimalkan dan masuk ke tulisanmu!'
+              : en
+              ? `Image compressed to WebP (${origKb} KB → ${nextKb} KB) and inserted.`
+              : `Gambar dikompresi ke WebP (${origKb} KB → ${nextKb} KB) dan disisipkan.`,
         });
       }
     } catch (err) {
@@ -844,7 +1054,7 @@ export function NoteEditor({
     }
 
     const activeTags =
-      editorExperienceMode === 'newbie' && tags.length === 0
+      effectiveExperienceMode === 'newbie' && tags.length === 0
         ? suggestSmartTagsFromContent(title, contentMd, 3, existingTags, en)
         : tags;
     const activeSummary = summary.trim() || extractPublicExcerpt(contentMd, 115);
@@ -897,7 +1107,17 @@ export function NoteEditor({
     }
   };
 
+  const clearLocalEasyDraft = () => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.removeItem(easyDraftStorageKey);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleCancelEditor = async () => {
+    clearLocalEasyDraft();
     const unsavedSessionCovers = Array.from(sessionUploadedCoversRef.current).filter(
       (u) => u && u !== initialSavedCoverRef.current
     );
@@ -909,26 +1129,54 @@ export function NoteEditor({
     onCancel();
   };
 
-  const handleSubmitNote = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const baselineTitle = initialNote?.title || initialPromptDraft?.title || '';
+  const baselineContent = initialNote?.contentMd || initialPromptDraft?.contentMd || '';
+  const isEasyCanvasDirty =
+    title.trim() !== baselineTitle.trim() || contentMd.trim() !== baselineContent.trim();
+
+  const handleRequestExitEasyCanvas = () => {
+    if (savedOutcome) {
+      onSaveSuccess(savedOutcome.note);
+      return;
+    }
+    if (isEasyCanvasDirty) {
+      setExitModalOpen(true);
+      return;
+    }
+    void handleCancelEditor();
+  };
+
+  const executeSaveNote = async (overrideStatus?: NoteStatus): Promise<void> => {
+    const isNewbie = effectiveExperienceMode === 'newbie';
+    const targetStatus = overrideStatus ?? status;
+
     if (!title.trim()) {
-      setFeedback({
-        type: 'error',
-        text: en ? 'Note title is required.' : 'Judul catatan wajib diisi.',
-      });
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const msg = en ? 'Give your story a title first.' : 'Kasih judul ceritamu dulu yuk.';
+      if (isNewbie) {
+        setDrawerError(msg);
+      } else {
+        setFeedback({ type: 'error', text: en ? 'Note title is required.' : 'Judul catatan wajib diisi.' });
+        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       return;
     }
     if (!contentMd.trim()) {
-      setFeedback({
-        type: 'error',
-        text: en ? 'Note content cannot be empty.' : 'Isi catatan masih kosong.',
-      });
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const msg = isNewbie
+        ? en
+          ? 'Write at least a sentence before saving!'
+          : 'Tulis ceritamu sedikit dulu sebelum disimpan!'
+        : en
+        ? 'Note content cannot be empty.'
+        : 'Isi catatan masih kosong.';
+      if (isNewbie) {
+        setDrawerError(msg);
+      } else {
+        setFeedback({ type: 'error', text: msg });
+        formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
       return;
     }
 
-    const isNewbie = editorExperienceMode === 'newbie';
     let finalSlug = '';
 
     if (isNewbie) {
@@ -978,8 +1226,20 @@ export function NoteEditor({
             .map((t) => t.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '-'))
             .filter(Boolean)
         : [];
+      const selectedMoodObj = selectedMoodId
+        ? WRITING_MOODS.find((m) => m.id === selectedMoodId)
+        : undefined;
+      const newbieManualTags = Array.from(
+        new Set([
+          ...tags,
+          ...pendingTags,
+          ...(selectedMoodObj ? [selectedMoodObj.defaultTag] : []),
+        ])
+      ).slice(0, 4);
       const finalTags = isNewbie
-        ? suggestSmartTagsFromContent(title, cleanContentMd, 3, existingTags, en)
+        ? newbieManualTags.length > 0
+          ? newbieManualTags
+          : suggestSmartTagsFromContent(title, cleanContentMd, 3, existingTags, en)
         : Array.from(new Set([...tags, ...pendingTags]));
 
       const finalSummary = isNewbie
@@ -1014,10 +1274,10 @@ export function NoteEditor({
       const isLegacyNonJpegCover =
         Boolean(finalCoverImage) && !/\.(?:jpe?g|png)(?:[?#].*)?$/i.test(finalCoverImage);
       const shouldAutoGenerateCover = isNewbie
-        ? status === 'published' &&
+        ? targetStatus === 'published' &&
           ((!finalCoverImage) || (inlineImages.length === 0 && isLegacyNonJpegCover))
         : !finalCoverImage &&
-          status === 'published' &&
+          targetStatus === 'published' &&
           autoGenerateHeroCover &&
           inlineImages.length === 0;
 
@@ -1042,9 +1302,7 @@ export function NoteEditor({
         finalCoverSource = 'inline';
       }
 
-      // Di Mode Pemula, pilih mode tampilan cover otomatis demi SEO & tata letak terbaik:
-      // - Artikel dengan gambar inline -> 'card-og-only' agar kartu & OG memakai gambar layak tanpa duplikasi poster di atas H1.
-      // - Artikel tanpa gambar inline -> 'poster' agar poster bujur sangkar Gaya Hero tampil di atas H1 + kartu + OG.
+      const finalCoverImageCandidate = finalCoverImage;
       const finalCoverDisplayMode: CoverDisplayMode = isNewbie
         ? inlineImages.length > 0
           ? 'card-og-only'
@@ -1064,14 +1322,14 @@ export function NoteEditor({
         summary: finalSummary,
         contentMd: cleanContentMd,
         tags: finalTags,
-        status,
+        status: targetStatus,
         hasLockedBlocks: lockedCount > 0,
         lockedCount,
-        coverImage: finalCoverImage || undefined,
-        coverDisplayMode: finalCoverImage ? finalCoverDisplayMode : undefined,
-        coverSource: finalCoverImage ? finalCoverSource : undefined,
+        coverImage: finalCoverImageCandidate || undefined,
+        coverDisplayMode: finalCoverImageCandidate ? finalCoverDisplayMode : undefined,
+        coverSource: finalCoverImageCandidate ? finalCoverSource : undefined,
         ...(finalVisibility ? { visibility: finalVisibility } : {}),
-        author: initialNote?.author || defaultAuthor || 'Developer Owner',
+        author: initialNote?.author || defaultAuthor || 'Penulis Mind Log',
         readingTimeMin: calculateReadingTime(cleanContentMd),
         createdAt: initialNote?.createdAt || now,
         updatedAt: now,
@@ -1080,31 +1338,101 @@ export function NoteEditor({
 
       const saved = await storage.saveNote(notePayload);
 
+      if (selectedMoodId) {
+        setNoteMood(saved.slug, selectedMoodId);
+      }
+      const saveWordCount = computeEditorTextStats(cleanContentMd).words;
+      if (isNewbie && !previewTrackedRef.current && saveWordCount >= 15) {
+        previewTrackedRef.current = true;
+        recordMicroProgressAction('preview');
+      }
+      const progressOutcome = recordWritingSaveProgress({
+        isEditing,
+        wasAlreadyPublished: initialNote?.status === 'published',
+        status: saved.status,
+        usedPromptDate: activePromptDate,
+        wordCount: saveWordCount,
+      });
+      if (progressOutcome.shouldCelebrate) {
+        const unlockedNames = progressOutcome.newlyUnlockedBadges
+          .map((b) => `${b.emoji} ${en ? b.nameEn : b.nameId}`)
+          .join(' · ');
+        triggerCelebration({
+          emoji: progressOutcome.leveledUpTo
+            ? '🎉'
+            : saved.status === 'published'
+            ? '🚀'
+            : '✨',
+          title: progressOutcome.leveledUpTo
+            ? en
+              ? `Level ${progressOutcome.leveledUpTo.level}: ${progressOutcome.leveledUpTo.titleEn}!`
+              : `Naik Level ${progressOutcome.leveledUpTo.level}: ${progressOutcome.leveledUpTo.titleId}!`
+            : saved.status === 'published'
+            ? en
+              ? `Published! +${progressOutcome.xpEarned} XP`
+              : `Berhasil Terbit! +${progressOutcome.xpEarned} XP`
+            : en
+            ? `Draft Saved! +${progressOutcome.xpEarned} XP`
+            : `Draft Tersimpan! +${progressOutcome.xpEarned} XP`,
+          subtitle: unlockedNames
+            ? unlockedNames
+            : progressOutcome.progress.currentStreak > 1
+            ? en
+              ? `🔥 ${progressOutcome.progress.currentStreak}-day writing streak!`
+              : `🔥 Streak menulis ${progressOutcome.progress.currentStreak} hari!`
+            : undefined,
+        });
+      }
+
       const obsoleteUrls = new Set<string>([
         ...pendingRetireCoversRef.current,
         ...sessionUploadedCoversRef.current,
       ]);
-      if (initialSavedCoverRef.current && initialSavedCoverRef.current !== finalCoverImage) {
+      if (initialSavedCoverRef.current && initialSavedCoverRef.current !== finalCoverImageCandidate) {
         obsoleteUrls.add(initialSavedCoverRef.current);
       }
       for (const oldUrl of obsoleteUrls) {
-        if (oldUrl && oldUrl !== finalCoverImage) {
-          await cleanupUnusedCoverUrl(oldUrl, [finalCoverImage], cleanContentMd);
+        if (oldUrl && oldUrl !== finalCoverImageCandidate) {
+          await cleanupUnusedCoverUrl(oldUrl, [finalCoverImageCandidate], cleanContentMd);
         }
       }
       pendingRetireCoversRef.current.clear();
       sessionUploadedCoversRef.current.clear();
-      initialSavedCoverRef.current = finalCoverImage;
+      initialSavedCoverRef.current = finalCoverImageCandidate;
+      clearLocalEasyDraft();
 
-      onSaveSuccess(saved);
+      if (isNewbie) {
+        setDrawerError(null);
+        setPublishDrawerOpen(true);
+        setSavedOutcome({
+          note: saved,
+          xpEarned: progressOutcome.xpEarned,
+          streak: progressOutcome.progress.currentStreak,
+          leveledUpTitle: progressOutcome.leveledUpTo
+            ? en
+              ? `Level ${progressOutcome.leveledUpTo.level}: ${progressOutcome.leveledUpTo.titleEn}`
+              : `Level ${progressOutcome.leveledUpTo.level}: ${progressOutcome.leveledUpTo.titleId}`
+            : undefined,
+        });
+      } else {
+        onSaveSuccess(saved);
+      }
     } catch (err) {
-      setFeedback({
-        type: 'error',
-        text: err instanceof Error ? err.message : en ? 'Failed to save note.' : 'Gagal menyimpan catatan.',
-      });
+      const msg =
+        err instanceof Error ? err.message : en ? 'Failed to save note.' : 'Gagal menyimpan catatan.';
+      if (isNewbie) {
+        setDrawerError(msg);
+      } else {
+        setFeedback({ type: 'error', text: msg });
+      }
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmitNote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeSaveNote();
   };
 
   const liveBodyH1Check = useMemo(
@@ -1143,6 +1471,555 @@ export function NoteEditor({
     [contentMd]
   );
 
+  const todayPromptDate = useMemo(() => getLocalDateKey(), []);
+  const todayPrompt = useMemo(() => getDailyPromptForDate(todayPromptDate), [todayPromptDate]);
+
+  const handleApplySparkCard = (card: EasySparkCard, mode: 'replace' | 'insert') => {
+    const starter = card.isDailyQuest
+      ? `${en ? todayPrompt.promptEn : todayPrompt.promptId}\n\n${en ? card.starterEn : card.starterId}`
+      : en
+      ? card.starterEn
+      : card.starterId;
+
+    if (card.isDailyQuest) {
+      setActivePromptDate(todayPromptDate);
+    }
+
+    if (card.isSecretPrivate) {
+      setIsSecretPrivate(true);
+      setStatus('draft');
+    } else if (mode === 'replace' && !isEditing) {
+      setIsSecretPrivate(false);
+    }
+
+    setSelectedMoodId(card.isDailyQuest ? todayPrompt.suggestedMood : card.suggestedMood);
+    const suggestedTags = card.isDailyQuest ? todayPrompt.suggestedTags : card.suggestedTags;
+    if (suggestedTags.length > 0) {
+      setTags((prev) => Array.from(new Set([...prev, ...suggestedTags])).slice(0, 4));
+    }
+
+    setShowSparkCards(false);
+    setMobileEasyPane('write');
+    recordMicroProgressAction(card.isDailyQuest ? 'prompt' : 'template');
+
+    if (mode === 'insert' && contentMd.trim()) {
+      const el = textareaRef.current;
+      const start = el ? el.selectionStart : contentMd.length;
+      const end = el ? el.selectionEnd : contentMd.length;
+      const prefix = start > 0 && !contentMd.slice(0, start).endsWith('\n') ? '\n\n' : '';
+      const snippet = `${prefix}${starter}`;
+      const next = contentMd.slice(0, start) + snippet + contentMd.slice(end);
+      const pos = start + snippet.length;
+      commitContentChange(next, pos, pos, { discrete: true });
+      restoreTextareaSelection(pos, pos);
+      return;
+    }
+
+    commitContentChange(starter, starter.length, starter.length, { discrete: true });
+    restoreTextareaSelection(starter.length, starter.length);
+  };
+
+  const easyFocusWordCount = editorTextStats.words;
+
+  const sharedHelperModals = (
+    <>
+      {lockModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="w-5 h-5 text-amber-600" />
+                <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
+                  {effectiveExperienceMode === 'newbie'
+                    ? en
+                      ? 'Create Secret Section'
+                      : 'Buat Tulisan Rahasia'
+                    : en
+                    ? 'Encrypt Secret Section (AES-GCM 256-bit)'
+                    : 'Enkripsi Bagian Rahasia (AES-GCM 256-bit)'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLockModalOpen(false)}
+                aria-label={en ? 'Close' : 'Tutup'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {effectiveExperienceMode === 'newbie'
+                  ? en
+                    ? 'Card Title / Hint (Visible before unlocking)'
+                    : 'Judul / Petunjuk di Kartu (Terlihat sebelum dibuka)'
+                  : en
+                  ? 'Padlock Card Label / Hint (Shown Publicly)'
+                  : 'Label / Petunjuk Kartu Gembok (Tampil Publik)'}
+              </label>
+              <input
+                type="text"
+                value={lockHintLabel}
+                onChange={(e) => setLockHintLabel(e.target.value)}
+                placeholder={en ? 'e.g. Secret Diary Part' : 'Misal: Rahasia Diari'}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {effectiveExperienceMode === 'newbie'
+                  ? en
+                    ? 'Secret Content (unlockable only with PIN/passcode)'
+                    : 'Isi Rahasia (hanya bisa dibuka pakai PIN/sandi)'
+                  : en
+                  ? 'Secret Content to Encrypt (Supports Markdown)'
+                  : 'Konten Rahasia yang Akan Dienkripsi (Mendukung Markdown)'}
+              </label>
+              <textarea
+                rows={5}
+                value={lockPlainText}
+                onChange={(e) => {
+                  setLockPlainText(e.target.value);
+                  if (lockError) setLockError(null);
+                }}
+                placeholder={
+                  effectiveExperienceMode === 'newbie'
+                    ? en
+                      ? 'Write your private thoughts, secret goals, or surprise notes here...'
+                      : 'Tulis curhatan pribadi, target rahasia, atau kejutan di sini...'
+                    : en
+                    ? 'Paste API keys, SSH credentials, or private notes here...'
+                    : 'Tempel API key, kredensial SSH, atau catatan privat di sini...'
+                }
+                className="w-full p-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                {effectiveExperienceMode === 'newbie'
+                  ? en
+                    ? '4-digit PIN or passcode (min. 4 chars)'
+                    : 'PIN 4 digit atau sandi (min. 4 karakter)'
+                  : en
+                  ? 'Padlock Password (Min. 4 characters — known only to you)'
+                  : 'Password Pembuka Gembok (Minimal 4 karakter — hanya Anda yang tahu)'}
+              </label>
+              <input
+                type="password"
+                value={lockPassword}
+                onChange={(e) => {
+                  setLockPassword(e.target.value);
+                  if (lockError) setLockError(null);
+                }}
+                placeholder={
+                  effectiveExperienceMode === 'newbie'
+                    ? en
+                      ? 'e.g. 1234 or secret...'
+                      : 'Misal: 1234 atau kata rahasia...'
+                    : en
+                    ? 'Enter passcode...'
+                    : 'Masukkan sandi rahasia...'
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            {lockError && (
+              <p
+                role="alert"
+                className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2"
+              >
+                {lockError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setLockModalOpen(false)}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 min-h-[40px]"
+              >
+                {en ? 'Cancel' : 'Batal'}
+              </button>
+              <button
+                type="button"
+                disabled={encrypting}
+                onClick={handleInsertEncryptedBlock}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-60 min-h-[40px]"
+              >
+                {encrypting
+                  ? en
+                    ? 'Locking...'
+                    : 'Mengunci...'
+                  : effectiveExperienceMode === 'newbie'
+                  ? en
+                    ? 'Lock & Insert'
+                    : 'Kunci & Sisipkan'
+                  : en
+                  ? 'Encrypt & Insert'
+                  : 'Enkripsi & Sisipkan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {formatModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Wand2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    {formatScope === 'selection'
+                      ? en
+                        ? 'Format Selected Text'
+                        : 'Rapikan Teks yang Dipilih'
+                      : formatScope === 'all'
+                        ? en
+                          ? 'Format Note Content'
+                          : 'Rapikan Isi Catatan'
+                        : en
+                        ? 'Paste & Format Text'
+                        : 'Tempel & Rapikan Teks'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {en
+                    ? 'Clean messy text from WhatsApp chats, ChatGPT/Gemini outputs, or documents into neat article Markdown.'
+                    : 'Bersihkan teks berantakan dari chat WhatsApp, salinan ChatGPT/Gemini, atau dokumen agar menjadi format artikel yang rapi.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFormatModalOpen(false)}
+                aria-label={en ? 'Close' : 'Tutup'}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+                {(
+                  [
+                    { id: 'auto', label: en ? 'Auto' : 'Otomatis' },
+                    { id: 'whatsapp', label: en ? 'WhatsApp Chat' : 'Chat WhatsApp' },
+                    { id: 'ai', label: en ? 'ChatGPT / Gemini Copy' : 'Salinan ChatGPT / Gemini' },
+                    { id: 'cleanup', label: en ? 'Paragraphs & Bullets Only' : 'Paragraf & Poin Saja' },
+                  ] as const
+                ).map((tabItem) => (
+                  <button
+                    key={tabItem.id}
+                    type="button"
+                    onClick={() => setFormatMode(tabItem.id)}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                      formatMode === tabItem.id
+                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tabItem.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handlePasteFromClipboardIntoModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>{en ? 'Paste from Clipboard' : 'Tempel dari Clipboard'}</span>
+                </button>
+                {formatRawText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormatRawText('');
+                      if (formatScope === 'all') setFormatScope('insert');
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+                  >
+                    {en ? 'Clear' : 'Kosongkan'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
+              {(formatMode === 'auto' || formatMode === 'whatsapp') && (
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={stripWaHeaders}
+                    onChange={(e) => setStripWaHeaders(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>
+                    {en
+                      ? 'Strip WhatsApp timestamps & sender names (e.g. [14:20] Alex:)'
+                      : 'Hapus jam & nama pengirim WhatsApp (contoh: [14:20] Budi:)'}
+                  </span>
+                </label>
+              )}
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={unwrapLines}
+                  onChange={(e) => setUnwrapLines(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>
+                  {en
+                    ? 'Join broken line wraps (from PDF/email copies)'
+                    : 'Gabungkan baris kalimat yang terpotong (salinan PDF/email)'}
+                </span>
+              </label>
+            </div>
+
+            {clipboardNotice && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
+                {clipboardNotice}
+              </p>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {en
+                    ? 'Original Text (edit or paste directly here)'
+                    : 'Teks Asli (bisa edit atau tempel langsung di sini)'}
+                </label>
+                <textarea
+                  rows={10}
+                  value={formatRawText}
+                  onChange={(e) => setFormatRawText(e.target.value)}
+                  placeholder={
+                    en
+                      ? 'Paste WhatsApp chat (*bold*, _italic_), ChatGPT/Gemini replies, or messy text here...'
+                      : 'Tempel chat WhatsApp (*tebal*, _miring_), jawaban ChatGPT/Gemini, atau teks berantakan di sini...'
+                  }
+                  className="w-full p-3 text-xs sm:text-sm font-mono leading-relaxed rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  {en
+                    ? 'Formatted Result (Live Preview)'
+                    : 'Hasil Setelah Dirapikan (Pratinjau Langsung)'}
+                </label>
+                <textarea
+                  rows={10}
+                  readOnly
+                  value={liveFormatResult.output}
+                  placeholder={
+                    en
+                      ? 'Cleaned and formatted text will appear automatically here...'
+                      : 'Hasil teks yang sudah rapi akan muncul otomatis di sini...'
+                  }
+                  className="w-full p-3 text-xs sm:text-sm font-mono leading-relaxed rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {!formatRawText.trim()
+                  ? en
+                    ? 'Paste or enter text in the left box to preview the cleanup.'
+                    : 'Tempel atau isi teks di kotak sebelah kiri untuk melihat hasil perapiannya.'
+                  : liveFormatResult.changed
+                    ? en
+                      ? `Cleaned: ${
+                          liveFormatResult.changes.length > 0
+                            ? liveFormatResult.changes.join(' · ')
+                            : 'Spacing and text formatting'
+                        }.`
+                      : `Yang dirapikan: ${
+                          liveFormatResult.changes.length > 0
+                            ? liveFormatResult.changes.join(' · ')
+                            : 'Spasi dan format teks'
+                        }.`
+                    : en
+                    ? 'Text already looks neat — no messy formatting needs changing.'
+                    : 'Teks sudah terlihat rapi — tidak ada format berantakan yang perlu diubah.'}
+              </p>
+
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => setFormatModalOpen(false)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 min-h-[40px]"
+                >
+                  {en ? 'Cancel' : 'Batal'}
+                </button>
+                <button
+                  type="button"
+                  disabled={!liveFormatResult.output.trim()}
+                  onClick={handleApplyFormattedText}
+                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white dark:bg-blue-600 hover:opacity-90 disabled:opacity-40 min-h-[40px]"
+                >
+                  {formatScope === 'selection'
+                    ? en
+                      ? 'Apply to Selection'
+                      : 'Terapkan ke Teks Pilihan'
+                    : formatScope === 'all'
+                      ? en
+                        ? 'Apply to Entire Editor'
+                        : 'Terapkan ke Seluruh Editor'
+                      : en
+                      ? 'Insert into Editor'
+                      : 'Sisipkan ke Editor'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+
+  if (effectiveExperienceMode === 'newbie') {
+    return (
+      <>
+        <EasyFocusCanvas
+          en={en}
+          language={language}
+          title={title}
+          contentMd={contentMd}
+          wordCount={easyFocusWordCount}
+          saving={saving}
+          uploadingImage={uploadingImage}
+          canUndo={canUndo}
+          isSecretPrivate={isSecretPrivate}
+          proModeActive={proModeActive}
+          todayPrompt={todayPrompt}
+          showSparkCards={showSparkCards}
+          mobilePane={mobileEasyPane}
+          feedback={feedback}
+          undoSnapshotAvailable={undoSnapshot !== null}
+          pasteHint={pasteHint}
+          textareaRef={textareaRef}
+          fileInputRef={fileInputRef}
+          onChangeTitle={handleTitleChange}
+          onChangeContent={commitContentChange}
+          onUndo={handleEditorUndo}
+          onRedo={handleEditorRedo}
+          onWrapSelection={wrapSelection}
+          onInsertAtCursor={insertAtCursor}
+          onImageFiles={handleImageFiles}
+          onTextareaPaste={handleTextareaPaste}
+          onConvertLastPaste={handleConvertLastPaste}
+          onOpenFormatModal={handleOpenFormatModal}
+          onDismissPasteHint={() => setPasteHint(null)}
+          onOpenLockModal={handleOpenLockModal}
+          onUndoFormat={handleUndoFormat}
+          onDismissFeedback={() => {
+            setFeedback(null);
+            setUndoSnapshot(null);
+          }}
+          onSelectMobilePane={(pane) => {
+            setMobileEasyPane(pane);
+            if (pane === 'preview' && !previewTrackedRef.current) {
+              previewTrackedRef.current = true;
+              recordMicroProgressAction('preview');
+            }
+          }}
+          onApplySparkCard={handleApplySparkCard}
+          onToggleSparkCards={setShowSparkCards}
+          onRequestExit={handleRequestExitEasyCanvas}
+          onOpenPublishDrawer={() => {
+            setDrawerError(null);
+            setPublishDrawerOpen(true);
+          }}
+          onSwitchToProMode={() => handleSetEditorExperienceMode('advanced')}
+        />
+
+        <EasyPublishDrawer
+          open={publishDrawerOpen}
+          en={en}
+          saving={saving}
+          title={title}
+          contentMd={contentMd}
+          wordCount={easyFocusWordCount}
+          status={status}
+          selectedMoodId={selectedMoodId}
+          tags={tags}
+          tagInput={tagInput}
+          isSecretPrivate={isSecretPrivate}
+          savedOutcome={savedOutcome}
+          errorMessage={drawerError}
+          onChangeTitle={handleTitleChange}
+          onChangeStatus={(nextStatus) => {
+            setStatus(nextStatus);
+            if (nextStatus === 'published') setIsSecretPrivate(false);
+          }}
+          onChangeMood={setSelectedMoodId}
+          onToggleTag={(topic) => {
+            setTags((prev) =>
+              prev.includes(topic)
+                ? prev.filter((item) => item !== topic)
+                : prev.length < 4
+                ? [...prev, topic]
+                : prev
+            );
+          }}
+          onChangeTagInput={setTagInput}
+          onAddCustomTag={addTag}
+          onConfirmSave={(overrideStatus) => {
+            void executeSaveNote(overrideStatus);
+          }}
+          onReturnToNotes={() => {
+            if (savedOutcome) {
+              onSaveSuccess(savedOutcome.note);
+            } else {
+              setPublishDrawerOpen(false);
+            }
+          }}
+          onClose={() => setPublishDrawerOpen(false)}
+        />
+
+        <EasyExitConfirmModal
+          open={exitModalOpen}
+          en={en}
+          saving={saving}
+          onSaveFirst={() => {
+            setExitModalOpen(false);
+            setDrawerError(null);
+            setPublishDrawerOpen(true);
+          }}
+          onContinueWriting={() => {
+            setExitModalOpen(false);
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          }}
+          onDiscardAndExit={() => {
+            setExitModalOpen(false);
+            void handleCancelEditor();
+          }}
+        />
+
+        {sharedHelperModals}
+      </>
+    );
+  }
+
   return (
     <form ref={formRef} onSubmit={handleSubmitNote} className="space-y-6 scroll-mt-20">
       {/* Header Bar */}
@@ -1151,64 +2028,62 @@ export function NoteEditor({
           <h2 className="text-xl font-display font-bold text-slate-900 dark:text-white">
             {isEditing
               ? en
-                ? 'Edit Note'
-                : 'Edit Catatan'
+                ? 'Edit Story'
+                : 'Edit Tulisan'
               : en
-              ? 'Write New Note'
-              : 'Tulis Catatan Baru'}
+              ? 'Write New Story'
+              : 'Tulis Cerita Baru'}
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {editorExperienceMode === 'newbie'
-              ? en
-                ? 'Write your title and story comfortably — URL slug, up to 3 topic tags, cover image, and SEO summary are handled automatically.'
-                : 'Tulis judul dan ceritamu dengan nyaman — link URL, maksimal 3 tag topik, gambar sampul, dan ringkasan SEO diatur otomatis.'
-              : en
+            {en
               ? 'Supports Markdown, smart text formatter (WhatsApp/ChatGPT/paragraphs), automatic WebP images, and AES-GCM encryption.'
               : 'Mendukung Markdown, perapi format teks (WhatsApp/ChatGPT/paragraf), gambar WebP otomatis, dan enkripsi AES-GCM.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Switcher Mode Pemula vs Advanced Mode */}
-          <div className="inline-flex items-center gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+          {proModeActive ? (
+            <div className="inline-flex items-center gap-1.5 p-1 rounded-lg bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => handleSetEditorExperienceMode('newbie')}
+                aria-pressed={false}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-800"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Mode Easy</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetEditorExperienceMode('advanced')}
+                aria-pressed={true}
+                className="px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap bg-[#102a4c] hover:bg-[#153663] text-white shadow-sm"
+              >
+                Mode Pro
+              </button>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={() => handleSetEditorExperienceMode('newbie')}
-              aria-pressed={editorExperienceMode === 'newbie'}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap ${
-                editorExperienceMode === 'newbie'
-                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm ring-2 ring-emerald-300 dark:ring-emerald-400/80'
-                  : 'bg-emerald-700/80 hover:bg-emerald-600 text-white/90 opacity-75 hover:opacity-100'
-              }`}
+              onClick={() => onOpenProGate?.()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 min-h-[40px]"
             >
-              <SlidersHorizontal className="w-3 h-3" />
-              <span>{en ? 'Beginner Mode' : 'Mode Pemula'}</span>
+              <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              <span>{en ? 'Unlock Pro Mode' : 'Buka Mode Pro'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => handleSetEditorExperienceMode('advanced')}
-              aria-pressed={editorExperienceMode === 'advanced'}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap border ${
-                editorExperienceMode === 'advanced'
-                  ? 'bg-[#102a4c] hover:bg-[#153663] text-white shadow-sm ring-2 ring-blue-400/80 border-blue-400/40'
-                  : 'bg-[#102a4c]/80 hover:bg-[#102a4c] text-white/90 opacity-75 hover:opacity-100 border-[#1d4273]/60'
-              }`}
-            >
-              Advanced Mode
-            </button>
-          </div>
+          )}
 
           <button
             type="button"
             onClick={handleCancelEditor}
-            className="px-4 py-2 text-xs font-semibold rounded-lg border border-red-950/60 bg-red-800 hover:bg-red-900 text-white shadow-xs transition-colors min-h-[40px]"
+            className="px-4 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors min-h-[40px]"
           >
             {en ? 'Cancel' : 'Batal'}
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white dark:bg-blue-600 hover:opacity-90 disabled:opacity-60 min-h-[40px]"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg ml-cta-btn hover:opacity-90 disabled:opacity-60 min-h-[40px]"
           >
             <Save className="w-4 h-4" />
             <span>
@@ -1263,59 +2138,8 @@ export function NoteEditor({
         </div>
       )}
 
-      {/* Metadata Fields: Mode Pemula (Judul + Status saja) vs Advanced Mode (Lengkap) */}
-      {editorExperienceMode === 'newbie' ? (
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-9">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              {en ? 'Note Title' : 'Judul Catatan'}
-            </label>
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => handleTitleChange(e.target.value)}
-              placeholder={
-                en
-                  ? 'e.g. Weekend Trip Notes or Today’s Study Log'
-                  : 'Misal: Cerita Liburan Akhir Pekan atau Catatan Belajar Hari Ini'
-              }
-              className="w-full px-3.5 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 min-h-[42px]"
-            />
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              {en ? 'Post Status' : 'Status Tulisan'}
-            </label>
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 min-h-[42px]">
-              <button
-                type="button"
-                onClick={() => setStatus('published')}
-                className={`text-xs font-semibold rounded-md transition-colors ${
-                  status === 'published'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {en ? 'Publish' : 'Terbit'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatus('draft')}
-                className={`text-xs font-semibold rounded-md transition-colors ${
-                  status === 'draft'
-                    ? 'bg-amber-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                Draft
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* Metadata Fields (Mode Pro) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 {en ? 'Note Title' : 'Judul Catatan'}
@@ -1485,11 +2309,7 @@ export function NoteEditor({
               className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 min-h-[40px]"
             />
           </div>
-        </>
-      )}
-
-      {/* Square Hero-Styled Featured Cover Panel (Advanced Mode Only; Beginner Mode is fully automated) */}
-      {editorExperienceMode === 'advanced' && (
+      {/* Square Hero-Styled Featured Cover Panel (Mode Pro Only) */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center gap-4">
           <div className="w-24 h-24 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 flex items-center justify-center shadow-2xs">
@@ -1637,9 +2457,8 @@ export function NoteEditor({
           </div>
         </div>
       </div>
-      )}
 
-      {/* Panel Visibilitas Fitur Artikel (Prioritas 1 — Per Postingan) */}
+      {/* Panel Visibilitas Fitur Artikel (Mode Pro Only) */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -1768,15 +2587,15 @@ export function NoteEditor({
             <button
               type="button"
               onClick={() => wrapSelection('## ', '', en ? 'Subtitle' : 'Subjudul')}
-              title="Heading 2"
-              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+              title={en ? 'Subtitle (Heading)' : 'Subjudul'}
+              className="inline-flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800"
             >
               <Heading2 className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => wrapSelection('**', '**', en ? 'bold text' : 'teks tebal')}
-              title="Bold"
+              title={en ? 'Bold' : 'Tebal'}
               className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
             >
               <Bold className="w-4 h-4" />
@@ -1784,11 +2603,50 @@ export function NoteEditor({
             <button
               type="button"
               onClick={() => wrapSelection('*', '*', en ? 'italic text' : 'teks miring')}
-              title="Italic"
+              title={en ? 'Italic' : 'Miring'}
               className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
             >
               <Italic className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => insertAtCursor(en ? '\n> Write a cool quote here\n' : '\n> Tulis kutipan keren di sini\n')}
+              title={en ? 'Quote Block' : 'Kutipan'}
+              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            >
+              <Quote className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertAtCursor(en ? '\n- List item\n' : '\n- Poin daftar\n')}
+              title={en ? 'Bullet List' : 'Daftar Poin'}
+              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            >
+              <List className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => insertAtCursor(en ? '\n- [ ] Task to do\n' : '\n- [ ] Daftar tugas seru\n')}
+              title={en ? 'Checklist' : 'Checklist'}
+              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            >
+              <CheckSquare className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                insertAtCursor(
+                  en
+                    ? '\n> **Info:** Highlight an important tip or note here!\n'
+                    : '\n> **Info:** Tulis catatan penting atau tips keren di sini!\n'
+                )
+              }
+              title={en ? 'Info Callout Box' : 'Kotak Info'}
+              className="p-2 rounded-md text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+            >
+              <Info className="w-4 h-4" />
+            </button>
+
             <button
               type="button"
               onClick={() => wrapSelection('\n```bash\n', '\n```\n', 'echo "Hello DevLog"')}
@@ -1820,16 +2678,16 @@ export function NoteEditor({
               onClick={() => handleOpenFormatModal()}
               title={
                 en
-                  ? 'Format text in the editor or paste messy text from WhatsApp / ChatGPT with live preview'
-                  : 'Rapikan teks yang ada di editor atau tempel teks dari WhatsApp / ChatGPT dengan pratinjau hasil'
+                  ? 'Clean messy text pasted from WhatsApp or notes'
+                  : 'Rapikan teks berantakan dari WhatsApp atau catatan'
               }
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Wand2 className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>{en ? 'Format Text' : 'Rapikan Teks'}</span>
+              <span>{en ? 'Clean Text' : 'Rapikan Teks'}</span>
             </button>
 
-            {/* Upload Image WebP */}
+            {/* Upload Image */}
             <button
               type="button"
               disabled={uploadingImage}
@@ -1840,8 +2698,8 @@ export function NoteEditor({
               <span>
                 {uploadingImage
                   ? en
-                    ? 'Compressing WebP...'
-                    : 'Mengompres WebP...'
+                    ? 'Uploading...'
+                    : 'Mengunggah...'
                   : en
                   ? 'WebP Image'
                   : 'Gambar WebP'}
@@ -1859,17 +2717,19 @@ export function NoteEditor({
               }}
             />
 
-            {/* Tombol Gembok (Enkripsi Parsial) */}
+            {/* Tombol Catatan Rahasia */}
             <button
               type="button"
               onClick={handleOpenLockModal}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-amber-600 text-white hover:bg-amber-500 transition-colors whitespace-nowrap"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>{en ? 'Lock Section (Padlock)' : 'Kunci Bagian (Gembok)'}</span>
+              <span>
+                {en ? 'Lock Section (Padlock)' : 'Kunci Bagian (Gembok)'}
+              </span>
             </button>
 
-            {/* Link ke Tahap 3 — Poles & Sunting Draf Artikel Hasil AI (khusus saat mengedit artikel yang sudah ada) */}
+            {/* Stage 3 Polish (Mode Pro Only) */}
             {isEditing && onOpenStage3Polish && (
               <>
                 <span className="h-5 w-px bg-slate-300 dark:bg-slate-700 mx-1" aria-hidden="true" />
@@ -1911,7 +2771,13 @@ export function NoteEditor({
             </button>
             <button
               type="button"
-              onClick={() => setEditorTab('preview')}
+              onClick={() => {
+                setEditorTab('preview');
+                if (!previewTrackedRef.current) {
+                  previewTrackedRef.current = true;
+                  recordMicroProgressAction('preview');
+                }
+              }}
               aria-pressed={editorTab === 'preview'}
               className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-semibold rounded-md transition-all ${
                 editorTab === 'preview'
@@ -1967,7 +2833,7 @@ export function NoteEditor({
           </div>
         )}
 
-        {/* Live H1 body detection bar */}
+        {/* Live H1 body detection bar (Mode Pro Only) */}
         {liveBodyH1Check.hasIssues && (
           <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
             <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200 min-w-0">
@@ -1989,665 +2855,296 @@ export function NoteEditor({
         )}
 
         {editorTab === 'write' ? (
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (e.dataTransfer.files?.length) {
-                handleImageFiles(e.dataTransfer.files);
-              }
-            }}
-          >
-            <textarea
-              ref={textareaRef}
-              value={contentMd}
-              onChange={(e) => {
-                const target = e.target;
-                const nativeEvt = e.nativeEvent as InputEvent | undefined;
-                const inputType = nativeEvt?.inputType || '';
-                const insertedNewline =
-                  inputType === 'insertLineBreak' ||
-                  inputType === 'insertParagraph' ||
-                  (nativeEvt?.data ? nativeEvt.data.includes('\n') : false);
-                const discrete =
-                  inputType === 'insertFromPaste' ||
-                  inputType === 'insertFromDrop' ||
-                  inputType === 'deleteByCut';
-                commitContentChange(
-                  target.value,
-                  target.selectionStart ?? target.value.length,
-                  target.selectionEnd ?? target.value.length,
-                  { discrete, insertedNewline }
-                );
-              }}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-                  const key = e.key.toLowerCase();
-                  if (key === 'z' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleEditorUndo();
-                  } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
-                    e.preventDefault();
-                    handleEditorRedo();
+              <div
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (e.dataTransfer.files?.length) {
+                    handleImageFiles(e.dataTransfer.files);
                   }
-                }
-              }}
-              onPaste={handleTextareaPaste}
-              rows={18}
-              placeholder={
-                en
-                  ? "Write Markdown notes here... You can paste images directly with Ctrl+V (auto-compressed to WebP), paste from WhatsApp/AI, or select secret text and click 'Lock Section (Padlock)'."
-                  : "Tulis catatan Markdown di sini... Anda dapat langsung Ctrl+V gambar (otomatis dikompres ke WebP), paste dari WhatsApp/AI, atau blok teks rahasia lalu klik tombol 'Kunci Bagian (Gembok)'."
-              }
-              className="w-full p-4 sm:p-5 text-sm font-mono leading-relaxed bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 focus:outline-none resize-y min-h-[380px]"
-            />
-            <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              <span>
-                {en
-                  ? 'Tip: Drag & drop images or press Ctrl+V for automatic WebP compression'
-                  : 'Tip: Tarik & lepas gambar atau tekan Ctrl+V untuk kompresi WebP otomatis'}
-              </span>
-              <span>
-                {en
-                  ? `${countLockedBlocks(contentMd)} locked blocks · Est. ${calculateReadingTime(contentMd)} min read`
-                  : `${countLockedBlocks(contentMd)} blok terkunci · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
-              </span>
-            </div>
-          </div>
-        ) : (
-          <div className="p-5 sm:p-8 bg-white dark:bg-[#0B1120] min-h-[380px]">
-            {!contentMd.trim() ? (
-              <p className="text-sm text-slate-400">
-                {en ? 'No content to preview yet.' : 'Belum ada konten untuk dipratinjau.'}
-              </p>
-            ) : (
-              <div className="space-y-2 max-w-3xl">
-                {previewSegments.map((seg, idx) =>
-                  seg.type === 'locked' && seg.lockedBlock ? (
-                    <LockedBlockCard
-                      key={`${seg.lockedBlock.id}-${idx}`}
-                      block={seg.lockedBlock}
-                      language={language}
-                    />
-                  ) : (
-                    <div
-                      key={`prev-${idx}`}
-                      className="devlog-prose"
-                      dangerouslySetInnerHTML={{ __html: renderSafeMarkdownHtml(seg.content) }}
-                    />
-                  )
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Auto Counter Bar (Paling Bawah Text Editor — Mengikuti Palet Aktif) */}
-        {(() => {
-          const shortPct =
-            editorTextStats.totalSentences > 0
-              ? Math.round((editorTextStats.shortSentences / editorTextStats.totalSentences) * 100)
-              : 0;
-          const longPct = editorTextStats.totalSentences > 0 ? 100 - shortPct : 0;
-          const avgWordsPerPara =
-            editorTextStats.paragraphs > 0
-              ? Math.round(editorTextStats.words / editorTextStats.paragraphs)
-              : 0;
-
-          return (
-            <div
-              aria-label={en ? 'Text Editor Auto Counter' : 'Auto Counter Text Editor'}
-              className="ml-counter-shell px-4 py-3 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums space-y-2.5"
-            >
-              {/* Micro Header */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2">
-                  <span
-                    className={`w-2 h-2 rounded-full ml-counter-live-dot ${
-                      editorTextStats.characters > 0 ? 'animate-pulse' : 'opacity-45'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span className="font-display font-bold uppercase tracking-wider text-[10px] ml-accent-text">
-                    {en ? 'Live Auto Counter' : 'Auto Counter Langsung'}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-                  {editorTextStats.totalSentences > 0 ? (
-                    <span>
-                      {en
-                        ? `Sentence rhythm: ${shortPct}% short · ${longPct}% long`
-                        : `Ritme kalimat: ${shortPct}% pendek · ${longPct}% panjang`}
-                    </span>
-                  ) : (
-                    <span>
-                      {en
-                        ? 'Metrics update automatically as you type'
-                        : 'Statistik terhitung otomatis saat menulis'}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* 6 Palette-Adaptive Live Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-stretch">
-                {/* 1. Characters */}
-                <div
-                  title={
-                    en
-                      ? `${editorTextStats.characters} total characters (${editorTextStats.charactersNoSpaces} without spaces)`
-                      : `${editorTextStats.characters} total karakter (${editorTextStats.charactersNoSpaces} tanpa spasi)`
-                  }
-                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ml-counter-icon">
-                      <Type className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
-                      {editorTextStats.characters.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {en ? 'Characters' : 'Karakter'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      {editorTextStats.charactersNoSpaces.toLocaleString()}{' '}
-                      {en ? 'no space' : 'tanpa spasi'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 2. Words */}
-                <div
-                  title={en ? 'Total readable words' : 'Total kata terbaca'}
-                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ml-counter-icon ml-counter-icon--alt">
-                      <FileText className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
-                      {editorTextStats.words.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {en ? 'Words' : 'Kata'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      ~{calculateReadingTime(contentMd)} {en ? 'min read' : 'mnt baca'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 3. Long Sentences */}
-                <div
-                  title={
-                    en
-                      ? `Long sentences (more than ${SHORT_SENTENCE_MAX_WORDS} words)`
-                      : `Kalimat panjang (lebih dari ${SHORT_SENTENCE_MAX_WORDS} kata)`
-                  }
-                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ml-counter-icon ml-counter-icon--alt">
-                      <AlignLeft className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
-                      {editorTextStats.longSentences.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-1">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                        {en ? 'Long Sent.' : 'Klm. Panjang'}
-                      </span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                        &gt;{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
-                      <div
-                        className="h-full ml-counter-meter-fill--alt rounded-full transition-all duration-300"
-                        style={{ width: `${longPct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 4. Short Sentences */}
-                <div
-                  title={
-                    en
-                      ? `Short sentences (${SHORT_SENTENCE_MAX_WORDS} words or fewer)`
-                      : `Kalimat pendek (${SHORT_SENTENCE_MAX_WORDS} kata atau kurang)`
-                  }
-                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ml-counter-icon">
-                      <Zap className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
-                      {editorTextStats.shortSentences.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-1">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                        {en ? 'Short Sent.' : 'Klm. Pendek'}
-                      </span>
-                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                        ≤{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
-                      <div
-                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
-                        style={{ width: `${shortPct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* 5. Paragraphs */}
-                <div
-                  title={en ? 'Total paragraphs' : 'Jumlah paragraf'}
-                  className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="ml-counter-icon">
-                      <Pilcrow className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
-                      {editorTextStats.paragraphs.toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-1">
-                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                      {en ? 'Paragraphs' : 'Paragraf'}
-                    </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      {avgWordsPerPara > 0
-                        ? `~${avgWordsPerPara} ${en ? 'w/p' : 'k/prg'}`
-                        : en
-                        ? '0 w/p'
-                        : '0 k/prg'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 6. a-zA-Z vs non a-zA-Z Ratio */}
-                <div
-                  title={
-                    en
-                      ? `ASCII letters a-zA-Z (${editorTextStats.alphaChars}) vs non a-zA-Z characters (${editorTextStats.nonAlphaChars})`
-                      : `Huruf a-zA-Z (${editorTextStats.alphaChars}) vs karakter non a-zA-Z (${editorTextStats.nonAlphaChars})`
-                  }
-                  className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5"
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="ml-counter-icon ml-counter-icon--alt">
-                      <Percent className="w-3.5 h-3.5" />
-                    </span>
-                    <span className="font-mono text-xs font-extrabold ml-counter-value whitespace-nowrap leading-none">
-                      {editorTextStats.alphaRatioLabel}
-                    </span>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
-                        a-zA-Z : non
-                      </span>
-                      <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                        {editorTextStats.alphaChars}:{editorTextStats.nonAlphaChars}
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
-                      <div
-                        className="h-full ml-counter-meter-fill rounded-full transition-all duration-300"
-                        style={{ width: `${editorTextStats.alphaPercent}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
-      </div>
-
-      {/* Modal Sisipkan Blok Gembok (AES-GCM) */}
-      {lockModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Lock className="w-5 h-5 text-amber-600" />
-                <h3 className="text-base font-display font-bold text-slate-900 dark:text-white">
-                  {en
-                    ? 'Encrypt Secret Section (AES-GCM 256-bit)'
-                    : 'Enkripsi Bagian Rahasia (AES-GCM 256-bit)'}
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLockModalOpen(false)}
-                aria-label={en ? 'Close' : 'Tutup'}
+                }}
               >
-                <X className="w-5 h-5 text-slate-400" />
-              </button>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {en
-                  ? 'Padlock Card Label / Hint (Shown Publicly)'
-                  : 'Label / Petunjuk Kartu Gembok (Tampil Publik)'}
-              </label>
-              <input
-                type="text"
-                value={lockHintLabel}
-                onChange={(e) => setLockHintLabel(e.target.value)}
-                placeholder={en ? 'e.g. Private Notes' : 'Misal: Catatan Pribadi'}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {en
-                  ? 'Secret Content to Encrypt (Supports Markdown)'
-                  : 'Konten Rahasia yang Akan Dienkripsi (Mendukung Markdown)'}
-              </label>
-              <textarea
-                rows={5}
-                value={lockPlainText}
-                onChange={(e) => setLockPlainText(e.target.value)}
-                placeholder={
-                  en
-                    ? 'Paste API keys, SSH credentials, or private notes here...'
-                    : 'Tempel API key, kredensial SSH, atau catatan privat di sini...'
-                }
-                className="w-full p-3 text-sm font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {en
-                  ? 'Padlock Password (Min. 4 characters — known only to you)'
-                  : 'Password Pembuka Gembok (Minimal 4 karakter — hanya Anda yang tahu)'}
-              </label>
-              <input
-                type="password"
-                value={lockPassword}
-                onChange={(e) => setLockPassword(e.target.value)}
-                placeholder={en ? 'Enter padlock password...' : 'Masukkan password gembok...'}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setLockModalOpen(false)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700"
-              >
-                {en ? 'Cancel' : 'Batal'}
-              </button>
-              <button
-                type="button"
-                disabled={encrypting}
-                onClick={handleInsertEncryptedBlock}
-                className="px-4 py-2 text-xs font-semibold rounded-lg bg-amber-600 text-white hover:bg-amber-500 disabled:opacity-60"
-              >
-                {encrypting
-                  ? en
-                    ? 'Encrypting...'
-                    : 'Mengenkripsi...'
-                  : en
-                  ? 'Encrypt & Insert'
-                  : 'Enkripsi & Sisipkan'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal Rapikan Teks (Dengan Pratinjau Sebelum -> Sesudah) */}
-      {formatModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-4xl rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xl space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h3 className="text-base sm:text-lg font-display font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                  <Wand2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-                  <span>
-                    {formatScope === 'selection'
-                      ? en
-                        ? 'Format Selected Text'
-                        : 'Rapikan Teks yang Dipilih'
-                      : formatScope === 'all'
-                        ? en
-                          ? 'Format Note Content'
-                          : 'Rapikan Isi Catatan'
-                        : en
-                        ? 'Paste & Format Text'
-                        : 'Tempel & Rapikan Teks'}
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {en
-                    ? 'Clean messy text from WhatsApp chats, ChatGPT/Gemini outputs, or documents into neat article Markdown.'
-                    : 'Bersihkan teks berantakan dari chat WhatsApp, salinan ChatGPT/Gemini, atau dokumen agar menjadi format artikel yang rapi.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFormatModalOpen(false)}
-                aria-label={en ? 'Close' : 'Tutup'}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Pemilih Jenis Pembersihan */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
-                {(
-                  [
-                    { id: 'auto', label: en ? 'Auto' : 'Otomatis' },
-                    { id: 'whatsapp', label: en ? 'WhatsApp Chat' : 'Chat WhatsApp' },
-                    { id: 'ai', label: en ? 'ChatGPT / Gemini Copy' : 'Salinan ChatGPT / Gemini' },
-                    { id: 'cleanup', label: en ? 'Paragraphs & Bullets Only' : 'Paragraf & Poin Saja' },
-                  ] as const
-                ).map((tabItem) => (
-                  <button
-                    key={tabItem.id}
-                    type="button"
-                    onClick={() => setFormatMode(tabItem.id)}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                      formatMode === tabItem.id
-                        ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-white shadow-sm'
-                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {tabItem.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePasteFromClipboardIntoModal}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
-                >
-                  <ClipboardPaste className="w-3.5 h-3.5" />
-                  <span>{en ? 'Paste from Clipboard' : 'Tempel dari Clipboard'}</span>
-                </button>
-                {formatRawText && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormatRawText('');
-                      if (formatScope === 'all') setFormatScope('insert');
-                    }}
-                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-                  >
-                    {en ? 'Clear' : 'Kosongkan'}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Opsi Praktis */}
-            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-700 dark:text-slate-300">
-              {(formatMode === 'auto' || formatMode === 'whatsapp') && (
-                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={stripWaHeaders}
-                    onChange={(e) => setStripWaHeaders(e.target.checked)}
-                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                  />
+                <textarea
+                  ref={textareaRef}
+                  value={contentMd}
+                  onChange={(e) => {
+                    const target = e.target;
+                    const nativeEvt = e.nativeEvent as InputEvent | undefined;
+                    const inputType = nativeEvt?.inputType || '';
+                    const insertedNewline =
+                      inputType === 'insertLineBreak' ||
+                      inputType === 'insertParagraph' ||
+                      (nativeEvt?.data ? nativeEvt.data.includes('\n') : false);
+                    const discrete =
+                      inputType === 'insertFromPaste' ||
+                      inputType === 'insertFromDrop' ||
+                      inputType === 'deleteByCut';
+                    commitContentChange(
+                      target.value,
+                      target.selectionStart ?? target.value.length,
+                      target.selectionEnd ?? target.value.length,
+                      { discrete, insertedNewline }
+                    );
+                  }}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+                      const key = e.key.toLowerCase();
+                      if (key === 'z' && !e.shiftKey) {
+                        e.preventDefault();
+                        handleEditorUndo();
+                      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+                        e.preventDefault();
+                        handleEditorRedo();
+                      }
+                    }
+                  }}
+                  onPaste={handleTextareaPaste}
+                  rows={18}
+                  placeholder={
+                    en
+                      ? "Write Markdown notes here... You can paste images directly with Ctrl+V (auto-compressed to WebP), paste from WhatsApp/AI, or select secret text and click 'Lock Section (Padlock)'."
+                      : "Tulis catatan Markdown di sini... Anda dapat langsung Ctrl+V gambar (otomatis dikompres ke WebP), paste dari WhatsApp/AI, atau blok teks rahasia lalu klik tombol 'Kunci Bagian (Gembok)'."
+                  }
+                  className="w-full p-4 sm:p-5 text-sm font-mono leading-relaxed bg-white dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 focus:outline-none resize-y min-h-[380px]"
+                />
+                <div className="px-4 py-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
                   <span>
                     {en
-                      ? 'Strip WhatsApp timestamps & sender names (e.g. [14:20] Alex:)'
-                      : 'Hapus jam & nama pengirim WhatsApp (contoh: [14:20] Budi:)'}
+                      ? 'Tip: Drag & drop images or press Ctrl+V for automatic WebP compression'
+                      : 'Tip: Tarik & lepas gambar atau tekan Ctrl+V untuk kompresi WebP otomatis'}
                   </span>
-                </label>
-              )}
-              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={unwrapLines}
-                  onChange={(e) => setUnwrapLines(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                <span>
-                  {en
-                    ? 'Join broken line wraps (from PDF/email copies)'
-                    : 'Gabungkan baris kalimat yang terpotong (salinan PDF/email)'}
-                </span>
-              </label>
-            </div>
-
-            {clipboardNotice && (
-              <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
-                {clipboardNotice}
-              </p>
+                  <span>
+                    {en
+                      ? `${countLockedBlocks(contentMd)} locked blocks · Est. ${calculateReadingTime(contentMd)} min read`
+                      : `${countLockedBlocks(contentMd)} blok terkunci · Estimasi ${calculateReadingTime(contentMd)} menit baca`}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="p-5 sm:p-8 bg-white dark:bg-[#0B1120] min-h-[380px]">
+                {!contentMd.trim() ? (
+                  <p className="text-sm text-slate-400">
+                    {en ? 'No content to preview yet.' : 'Belum ada konten untuk dipratinjau.'}
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-w-3xl">
+                    {previewSegments.map((seg, idx) =>
+                      seg.type === 'locked' && seg.lockedBlock ? (
+                        <LockedBlockCard
+                          key={`${seg.lockedBlock.id}-${idx}`}
+                          block={seg.lockedBlock}
+                          language={language}
+                        />
+                      ) : (
+                        <div
+                          key={`prev-${idx}`}
+                          className="devlog-prose"
+                          dangerouslySetInnerHTML={{ __html: renderSafeMarkdownHtml(seg.content) }}
+                        />
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
-            {/* Perbandingan Sebelum & Sesudah */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  {en
-                    ? 'Original Text (edit or paste directly here)'
-                    : 'Teks Asli (bisa edit atau tempel langsung di sini)'}
-                </label>
-                <textarea
-                  rows={10}
-                  value={formatRawText}
-                  onChange={(e) => setFormatRawText(e.target.value)}
-                  placeholder={
-                    en
-                      ? 'Paste WhatsApp chat (*bold*, _italic_), ChatGPT/Gemini replies, or messy text here...'
-                      : 'Tempel chat WhatsApp (*tebal*, _miring_), jawaban ChatGPT/Gemini, atau teks berantakan di sini...'
-                  }
-                  className="w-full p-3 text-xs sm:text-sm font-mono leading-relaxed rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
+            {/* Auto Counter Bar (Mode Pro Only) */}
+            {(() => {
+              const shortPct =
+                editorTextStats.totalSentences > 0
+                  ? Math.round((editorTextStats.shortSentences / editorTextStats.totalSentences) * 100)
+                  : 0;
+              const longPct = editorTextStats.totalSentences > 0 ? 100 - shortPct : 0;
+              const avgWordsPerPara =
+                editorTextStats.paragraphs > 0
+                  ? Math.round(editorTextStats.words / editorTextStats.paragraphs)
+                  : 0;
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  {en
-                    ? 'Formatted Result (Live Preview)'
-                    : 'Hasil Setelah Dirapikan (Pratinjau Langsung)'}
-                </label>
-                <textarea
-                  rows={10}
-                  readOnly
-                  value={liveFormatResult.output}
-                  placeholder={
-                    en
-                      ? 'Cleaned and formatted text will appear automatically here...'
-                      : 'Hasil teks yang sudah rapi akan muncul otomatis di sini...'
-                  }
-                  className="w-full p-3 text-xs sm:text-sm font-mono leading-relaxed rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-slate-900 dark:text-slate-100 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Ringkasan Perubahan Nyata */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                {!formatRawText.trim()
-                  ? en
-                    ? 'Paste or enter text in the left box to preview the cleanup.'
-                    : 'Tempel atau isi teks di kotak sebelah kiri untuk melihat hasil perapiannya.'
-                  : liveFormatResult.changed
-                    ? en
-                      ? `Cleaned: ${
-                          liveFormatResult.changes.length > 0
-                            ? liveFormatResult.changes.join(' · ')
-                            : 'Spacing and text formatting'
-                        }.`
-                      : `Yang dirapikan: ${
-                          liveFormatResult.changes.length > 0
-                            ? liveFormatResult.changes.join(' · ')
-                            : 'Spasi dan format teks'
-                        }.`
-                    : en
-                    ? 'Text already looks neat — no messy formatting needs changing.'
-                    : 'Teks sudah terlihat rapi — tidak ada format berantakan yang perlu diubah.'}
-              </p>
-
-              <div className="flex items-center gap-2 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setFormatModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+              return (
+                <div
+                  aria-label={en ? 'Text Editor Auto Counter' : 'Auto Counter Text Editor'}
+                  className="ml-counter-shell px-4 py-3 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums space-y-2.5"
                 >
-                  {en ? 'Cancel' : 'Batal'}
-                </button>
-                <button
-                  type="button"
-                  disabled={!liveFormatResult.output.trim()}
-                  onClick={handleApplyFormattedText}
-                  className="px-4 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white dark:bg-blue-600 hover:opacity-90 disabled:opacity-40"
-                >
-                  {formatScope === 'selection'
-                    ? en
-                      ? 'Apply to Selection'
-                      : 'Terapkan ke Teks Pilihan'
-                    : formatScope === 'all'
-                      ? en
-                        ? 'Apply to Entire Editor'
-                        : 'Terapkan ke Seluruh Editor'
-                      : en
-                      ? 'Insert into Editor'
-                      : 'Sisipkan ke Editor'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="inline-flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full ml-counter-live-dot ${
+                          editorTextStats.characters > 0 ? '' : 'opacity-45'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="font-display font-bold uppercase tracking-wider text-[10px] ml-accent-text">
+                        {en ? 'Live Auto Counter' : 'Auto Counter Langsung'}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                      {editorTextStats.totalSentences > 0 ? (
+                        <span>
+                          {en
+                            ? `Sentence rhythm: ${shortPct}% short · ${longPct}% long`
+                            : `Ritme kalimat: ${shortPct}% pendek · ${longPct}% panjang`}
+                        </span>
+                      ) : (
+                        <span>
+                          {en
+                            ? 'Metrics update automatically as you type'
+                            : 'Statistik terhitung otomatis saat menulis'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 items-stretch">
+                    <div className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ml-counter-icon">
+                          <Type className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                          {editorTextStats.characters.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          {en ? 'Characters' : 'Karakter'}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {editorTextStats.charactersNoSpaces.toLocaleString()}{' '}
+                          {en ? 'no space' : 'tanpa spasi'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ml-counter-icon ml-counter-icon--alt">
+                          <FileText className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                          {editorTextStats.words.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          {en ? 'Words' : 'Kata'}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          ~{calculateReadingTime(contentMd)} {en ? 'min read' : 'mnt baca'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ml-counter-icon ml-counter-icon--alt">
+                          <AlignLeft className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-sm font-extrabold text-slate-900 dark:text-white leading-none">
+                          {editorTextStats.longSentences.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                            {en ? 'Long Sent.' : 'Klm. Panjang'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            &gt;{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                          <div
+                            className="h-full ml-counter-meter-fill--alt rounded-full transition-all duration-200"
+                            style={{ width: `${longPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ml-counter-icon">
+                          <Zap className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                          {editorTextStats.shortSentences.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-baseline justify-between gap-1">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                            {en ? 'Short Sent.' : 'Klm. Pendek'}
+                          </span>
+                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                            ≤{SHORT_SENTENCE_MAX_WORDS}{en ? 'w' : 'k'}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                          <div
+                            className="h-full ml-counter-meter-fill rounded-full transition-all duration-200"
+                            style={{ width: `${shortPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="ml-counter-card rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="ml-counter-icon">
+                          <Pilcrow className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-sm font-extrabold ml-counter-value leading-none">
+                          {editorTextStats.paragraphs.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-1">
+                        <span className="font-semibold text-slate-700 dark:text-slate-200">
+                          {en ? 'Paragraphs' : 'Paragraf'}
+                        </span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                          {avgWordsPerPara > 0
+                            ? `~${avgWordsPerPara} ${en ? 'w/p' : 'k/prg'}`
+                            : en
+                            ? '0 w/p'
+                            : '0 k/prg'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="ml-counter-card ml-counter-card--alt rounded-xl px-3 py-2 flex flex-col justify-between gap-1.5">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="ml-counter-icon ml-counter-icon--alt">
+                          <Percent className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="font-mono text-xs font-extrabold ml-counter-value whitespace-nowrap leading-none">
+                          {editorTextStats.alphaRatioLabel}
+                        </span>
+                      </div>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                            a-zA-Z : non
+                          </span>
+                          <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                            {editorTextStats.alphaChars}:{editorTextStats.nonAlphaChars}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full ml-counter-meter-track overflow-hidden">
+                          <div
+                            className="h-full ml-counter-meter-fill rounded-full transition-all duration-200"
+                            style={{ width: `${editorTextStats.alphaPercent}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+      </div>
+
+      {sharedHelperModals}
     </form>
   );
 }
